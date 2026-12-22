@@ -24,7 +24,17 @@ dosyayı açıp "Install" de.
    satırının etkin olduğunu kontrol et. Sayfayı yenile.
 
 Rozet hiç görünmüyorsa yönlendirme sonrası açılan alan adı için uzantıya izin verildiğini kontrol et.
-Betik `dizipal*.com` ve alt alanlarında çalışır. Güncellerken aynı klasördeki eski dosyanın üzerine yaz.
+Güncellerken aynı klasördeki eski dosyanın üzerine yaz.
+
+**Oynatıcı izinleri (3.3.0)** — Her iki cihazda da betiği güncelle. Gömülü videoyu doğrudan
+kontrol etmek için uzantıya Dizipal ve oynatıcı alan adlarında erişim ver. Oynatıcı adresini
+Geliştirici panelindeki **iframe** satırında bulabilirsin. Sağlayıcı değişirse yeni alan adı için
+izin gerekebilir. İzin verdikten sonra bölüm sayfasını yenile.
+
+Sağlayıcının adresi önceden bilinmediği için betik yöneticisi HTTP ve HTTPS siteleri için geniş
+erişim isteyebilir. Betik, Dizipal dışındaki ana sayfalarda hemen durur. Gömülü sayfada video
+olaylarını yalnızca doğrudan üstteki Dizipal sayfasından bağlantı isteği gelirse dinler.
+GitHub eşitlemesi yalnızca Dizipal ana sayfasında ve diğer üst düzey Dizipal sayfalarında çalışır.
 
 ## 2. GitHub anahtarı oluştur
 
@@ -59,8 +69,9 @@ Günlük yalnızca o cihazda durur.
 
 ## Sınırlar
 
-- Gömülü oynatıcı `formationfeed.net/i` adresindeyse uzantının bu alan adına erişimi doğrudan
-  video kontrolünü sağlar. Bu çerçevede betik GitHub'a bağlanmaz. Erişim yoksa oynatıcının kendi
+- Doğrudan kontrol, Dizipal sayfasına tek iframe ile gömülen, süresi en az iki dakika olan
+  HTML5 videoları destekler. İç içe iframe'lerde, kaynağı gizlenmiş çerçevelerde ve canlı
+  yayınlarda doğrudan kontrol çalışmayabilir. Uzantı oynatıcıya erişemiyorsa uyumlu oynatıcı
   mesajları kullanılır ve ilk konumun gelmesi 10-15 saniye sürebilir.
 - **Oynatıcı mesajı** gelen süreyi, **Gömülü videoyu sarma** ise hedefi ve sarma sonucunu gösterir.
   Sarma doğrulanamazsa kaydı korumak için oynatıcıyı gösterilen süreye elle getir.

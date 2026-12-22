@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         Televisorium Sync · Dizipal
 // @namespace    televisorium.dizipal
-// @version      3.2.3
+// @version      3.3.0
 // @description  Removes site ads, video preroll and in-player casino overlays on dizipal*. Syncs watch position and watchlist between your devices through a secret GitHub Gist. Works on desktop (Tampermonkey/Violentmonkey) and iOS (Userscripts).
 // @author       dizipal-sync
-// @include      /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?\/.*$/
-// @include      /^https:\/\/formationfeed\.net\/i\?.*$/
+// @match        https://*/*
+// @match        http://*/*
 // @inject-into  content
 // @updateURL    https://raw.githubusercontent.com/MuhammedKpln/dizipal-plus/refs/heads/main/dizipal-televisorium.user.js
 // @downloadURL  https://raw.githubusercontent.com/MuhammedKpln/dizipal-plus/refs/heads/main/dizipal-televisorium.user.js
-// @run-at       document-idle
+// @run-at       document-start
 // @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -28,13 +28,11 @@
 (function () {
     'use strict';
 
-    var VERSION = '3.2.3';
-
-    // Oynatıcı çerçevesinde depo ve GitHub işlemlerini hiç başlatma.
-    if (location.hostname === 'formationfeed.net') {
-        if (window.parent !== window) bindEmbeddedVideo();
-        return;
-    }
+    var VERSION = '3.3.0';
+    var dizipal = /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?$/;
+    // Sağlayıcı değişebilir. Yalnızca üst sayfanın doğrudan çocukları komut bekler.
+    if (window.parent !== window && window.parent === window.top) bindEmbeddedVideo();
+    if (!dizipal.test(location.origin)) return;
 
     function bindEmbeddedVideo() {
         var host = '', video, last = 0;
@@ -45,10 +43,20 @@
                 duration: video.duration, paused: video.paused }, host);
         }
         window.addEventListener('message', function (ev) {
-            if (ev.source !== window.parent || !/^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?$/.test(ev.origin)) return;
+            if (ev.source !== window.parent || !dizipal.test(ev.origin)) return;
             var d = ev.data;
             if (!d) return;
-            if (d.dp === 'hello') { host = ev.origin; send(); }
+            if (d.dp === 'hello' && !host) {
+                host = ev.origin;
+                ['playing', 'pause', 'seeked', 'timeupdate'].forEach(function (name) {
+                    document.addEventListener(name, report, true);
+                });
+                // Üst sayfa eşitlemeyi başlatana kadar video oynamaya başlamış olabilir.
+                var playing = Array.prototype.find.call(document.querySelectorAll('video'), function (v) {
+                    return !v.paused && v.duration >= 120 && isFinite(v.duration);
+                });
+                if (playing) report({ target: playing, type: 'playing' });
+            }
             if (d.dp === 'seek' && host === ev.origin && video && Number.isFinite(d.time) &&
                 d.time >= 0 && d.time < video.duration) video.currentTime = d.time;
         });
@@ -59,10 +67,11 @@
             video = v;
             if (ev.type !== 'timeupdate' || Date.now() - last >= 10000) send();
         }
-        ['playing', 'pause', 'seeked', 'timeupdate'].forEach(function (name) {
-            document.addEventListener(name, report, true);
-        });
-        window.parent.postMessage({ dp: 'ready' }, '*');
+        // Bazı yöneticiler betiği iframe yükleme olayından sonra başlatır.
+        if (document.referrer) {
+            var ref = new URL(document.referrer).origin;
+            if (dizipal.test(ref)) window.parent.postMessage({ dp: 'ready' }, ref);
+        }
     }
 
     // ---- Depolama -------------------------------------------------------
@@ -530,13 +539,18 @@
     }
     function bindPlayerMessages() {
         var frame = null, ready = false, busy = false, target = 0, tries = 0, last = 0, done = false;
-        var playerOrigin = 'https://formationfeed.net', direct = null, duration = 0;
+        var playerOrigin = '', direct = null, duration = 0, generation = 0;
         var previousTime = -1, previousAt = 0, paused = false;
+        function isPlayer(f) {
+            var players = document.querySelectorAll('#playerContent iframe, #mainPlayer iframe, #videoContainer iframe, .video-player-container iframe');
+            return !players.length || Array.prototype.indexOf.call(players, f) !== -1;
+        }
         function hello(f) {
-            if (f.contentWindow) f.contentWindow.postMessage({ dp: 'hello' }, playerOrigin);
+            // Yönlendirme sonrası alan adı bilinmeyebilir. İlk mesaj veri içermez.
+            if (f.contentWindow && isPlayer(f)) f.contentWindow.postMessage({ dp: 'hello' }, '*');
         }
         resumeFrame = function (it) {
-            if (!frame || busy || !(it.pos < duration * 0.9)) return;
+            if (!frame || !frame.contentWindow || busy || !(it.pos < duration * 0.9)) return;
             ready = false;
             target = it.pos;
             tries = 0;
@@ -550,15 +564,14 @@
                 frame.contentWindow.postMessage({ dp: 'seek', time: target }, playerOrigin);
                 return;
             }
-            var origin = '*';
-            try { origin = new URL(frame.src).origin; } catch (e) { /* noop */ }
-            frame.contentWindow.postMessage({ wt: 'resume', time: target }, origin === 'null' ? '*' : origin);
+            frame.contentWindow.postMessage({ wt: 'resume', time: target }, playerOrigin);
         }
         // Kayıtlı konum okunup video oraya sarılmadan yazma başlamaz. Oynatıcı bu
         // cihazdaki eski konumunu kendisi de açabilir; bizim kaydımız önceliklidir.
-        async function begin(m) {
+        async function begin(m, session) {
             busy = true;
             await Promise.race([pullSoon(), new Promise(function (r) { setTimeout(r, 6000); })]);
+            if (session !== generation || !frame.contentWindow) return true;
             busy = false;
             var it = itemOf(meta.key);
             var why = !it ? 'kayıt yok' : it.est ? 'kayıt tahmini' : it.pos < 30 ? 'kayıtlı konum 30 saniyeden kısa'
@@ -572,12 +585,19 @@
         }
         window.addEventListener('message', async function (ev) {
             var from = frameOf(ev.source);
-            if (!from || activeVideo) return;
-            if (ev.origin === playerOrigin && ev.data && ev.data.dp === 'ready') { hello(from); return; }
+            if (!from || activeVideo || !/^https?:\/\//.test(ev.origin) || !isPlayer(from)) return;
+            if (ev.data && ev.data.dp === 'ready') { hello(from); return; }
             var m = readPlayerMessage(ev.data);
             if (!m || (m.dur > 0 && m.dur < 120)) return;
             if (!(m.dur > 0)) m.dur = (itemOf(meta.key) || {}).dur;
-            if (ev.origin === playerOrigin && ev.data.dp === 'position') {
+            if (from !== frame || playerOrigin !== ev.origin) {
+                generation++;
+                frame = from; ready = false; target = 0; tries = 0; done = false;
+                previousTime = -1; paused = false; last = 0; busy = false; direct = null;
+                playerOrigin = ev.origin;
+            }
+            var session = generation;
+            if (ev.data.dp === 'position') {
                 if (direct !== from) log('bilgi', 'Gömülü videoya doğrudan bağlanıldı');
                 direct = from;
             } else if (direct === from) return;
@@ -587,10 +607,6 @@
                 (direct === from ? ' · doğrudan' : '');
             if (!realPlayer) log('bilgi', 'Gömülü oynatıcının konumu okunuyor');
             realPlayer = true;
-            if (from !== frame) {
-                frame = from; ready = false; target = 0; tries = 0; done = false;
-                previousTime = -1; paused = false; last = 0;
-            }
             if (busy) return;
             var resumed = !m.stopped && (paused || Date.now() - previousAt > 25000);
             var unchanged = m.stopped && paused && m.t === previousTime;
@@ -602,6 +618,7 @@
                 busy = true;
                 var prior = itemOf(meta.key);
                 await pullSoon();
+                if (session !== generation) return;
                 busy = false;
                 var latest = itemOf(meta.key);
                 if (latest && !latest.est && latest.pos >= 30 && latest.pos < duration * 0.9 &&
@@ -611,7 +628,7 @@
                 }
             }
             if (!ready) {
-                if (!target) { if (await begin(m)) return; }
+                if (!target) { if (await begin(m, session) || session !== generation) return; }
                 else if (Math.abs(m.t - target) < 15) {
                     ready = true;
                     seekInfo = clock(target) + ' · doğrulandı (' + clock(m.t) + ')';
@@ -634,7 +651,14 @@
             last = Date.now();
             record(o, m.stopped || done);
         });
-        document.querySelectorAll('iframe[src^="https://formationfeed.net/"]').forEach(hello);
+        document.addEventListener('load', function (ev) {
+            var f = ev.target;
+            if (f.tagName !== 'IFRAME') return;
+            if (f === direct) direct = null;
+            if (f === frame) { generation++; frame = null; }
+            hello(f);
+        }, true);
+        document.querySelectorAll('iframe').forEach(hello);
     }
 
     // ---- Arayüz ---------------------------------------------------------
