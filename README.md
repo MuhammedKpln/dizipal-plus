@@ -1,72 +1,70 @@
-# Televisorium Sync · Dizipal (userscript)
+# Dizipal Plus (userscript)
 
-Tek dosyalık bir userscript: dizipal* üzerinde izlediklerinizi **doğrudan** Nextcloud'unuzdaki
-**Televisorium** uygulamasına senkronlar. Ek sunucu yok — tarayıcıdaki userscript, verdiğiniz
-Nextcloud OCS API'si ile konuşur. Bu sayede tüm cihazlarınızda aynı kütüphane, izleme durumu, devam
-kaydı ve puanlar paylaşılır.
+Tek dosyalık bir userscript. dizipal* sitelerinde:
+
+- Site reklamlarını, video öncesi reklamı ve oynatıcı içindeki bahis katmanlarını kaldırır.
+- İzleme konumunu ve izleme listesini cihazların arasında eşitler; bir cihazda kaldığın yerden diğerinde
+  devam edersin.
+
+Senkron için sunucu gerekmez. Veriler kendi GitHub hesabındaki gizli bir Gist'te durur, ücretsizdir.
+Senkronu kurmazsan betik yine reklam temizler ve konumu yalnızca o cihazda hatırlar.
 
 Dosya: `dizipal-televisorium.user.js`
 
----
+## 1. Betiği kur
 
-## Özellikler
+**Bilgisayar (Tampermonkey / Violentmonkey):** Eklentiyi kur, `.user.js` dosyasını eklentiye sürükle ya da
+dosyayı açıp "Install" de.
 
-- **Çalma takibi (saniye seviyesi)** — Playerjs / HTML5 sunucularda `watched_seconds` senkronlanır;
-  bittiğinde `watched`, çalarken `watching` durumuna geçer. `runtime` aşılırsa backend otomatik `watched` yapar.
-- **Bölüm seviyesi** — Dizi bölüm sayfalarında sezon/bölüm otomatik algılanır; bölüm izleme durumu
-  `<item>/episodes` (upsert) ile kaydedilir. Dizi durumu backend tarafından bölümlerden türetilir.
-- **İzleme listesi** — Sayfa üzerindeki "İzleme Listesi" butonu ile `status: watchlist` eklenir, tekrar
-  tıklanınca öğe kütüphaneden kaldırılır (DELETE).
-- **Puanlama** — 0–10 puan verir (`rating`).
-- **Durum yönetimi** — watchlist / izleniyor / izlendi / beklemede / bırakıldı.
-- **Devam kaydı (çapraz cihaz)** — Oynatma başladığında, backend'de saklanan `watched_seconds`
-  varsa video o konuma atlanır.
-- **Ekstra sayfa** — Sağ alttaki senkron "rozet"e dokununca **Ayarlar** ve **Sync Durumu** panelleri açılır
-  (geçmiş senkron günlüğü dahil). Ayrıca Tampermonkey menü kısayolları: "Ayarlar" ve "Durum".
+**iPhone (Userscripts):**
+1. App Store'dan ücretsiz "Userscripts" uygulamasını kur ve bir kez aç.
+2. Ayarlar'dan Safari uzantıları içinde Userscripts'i aç, dizipal için izin ver.
+3. `.user.js` dosyasını Userscripts'in klasörüne koy.
 
-## Kurulum
+## 2. GitHub anahtarı oluştur
 
-1. **Nextcloud** tarafında (tercihen) bir **uygulama parolası** oluşturun:
-   `Ayarlar → Güvenlik → Uygulama parolaları → Yeni uygulama parolası`.
-   (Normal şifre de çalışır, ancak uygulama parolası önerilir.)
+1. GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token.
+2. Depo erişimi verme. Account permissions altında yalnızca **Gists: Read and write** seç.
+3. Oluşan anahtarı kopyala. Şifre gibi sakla, kimseyle paylaşma.
 
-2. **Masaüstü (Tampermonkey / Violentmonkey / Firemonkey):**
-   - Eklentiyi kurun, `dizipal-televisorium.user.js` dosyasını eklentiye sürükleyip kurun, ya da
-     dosyayı açıp "Install" deyin.
-   - dizipal sitesinde herhangi bir sayfaya gidin.
+Bu anahtar çalışmazsa klasik anahtar (Tokens (classic)) oluştur ve yalnızca `gist` kapsamını seç.
 
-3. **iOS (Userscripts uygulaması):**
-   - App Store'dan "Userscripts" uygulamasını kurun, Safari uzantısını etkinleştirin.
-   - Userscripts'e aynı `.user.js` dosyasını ekleyin (`@match` zaten `dizipal*` içindir).
+## 3. İki cihazı bağla
 
-4. **Yapılandırma:**
-   - Sağ alttaki rozete tıklayın → **Ayarlar**.
-   - Nextcloud adresinizi (örn. `https://nextcloud.example.com/nextcloud` veya alt klasör dahil),
-     kullanıcı adını ve parolayı girin → **Kaydet & Test Et**.
-   - "Bağlantı OK · Televisorium yüklü" mesajı gelirse hazırsınız.
+Her cihazda dizipal'ı aç, sağ alttaki rozete dokun, **GitHub anahtarını gir** de ve aynı anahtarı yapıştır.
+Panelde iki cihazda da aynı Gist kodu ve "2 cihaz" yazıyorsa bağlantı tamamdır.
 
 ## Kullanım
 
-- Bir film/dizi sayfasında **İzleme Listesi**, **İzledim**, **Puan** ve **Durum** butonları görünür.
-- Videoyu oynatın; konum otomatik kaydedilir. Bitince otomatik olarak "izlendi" işaretlenir.
-- Diğer cihazda aynı bölüme girdiğinizde kaldığınız yerden devam eder.
+- Konum; durdurunca, sayfadan çıkınca ve izlerken yaklaşık dakikada bir gönderilir.
+- Diğer cihazda aynı bölümü başlatınca video kaldığın yere atlar.
+- Bölümün %90'ı izlenince "izlendi" olur. **İzledim** ve **İzleme Listesi** düğmeleri sayfadadır; liste
+  rozetten açılan panelde görünür.
+- İnternet yoksa kayıt cihazda bekler, sonraki açılışta gönderilir.
 
-## Notlar / sınırlamalar
+## Sorun giderme
 
-- **iOS + sanal (iframe) sunucular:** Çapraz-orijin iframe içinde oynatıcıya müdahale edilemez.
-  Bu durumda yalnızca bölüm seviyesinde "izleniyor" kaydı yapılır; "İzledim" butonuyla bölüm işaretlenir.
-  Playerjs/HTML5 sunucularda saniye seviyesinde takip tam çalışır.
-- **CORS:** iOS'ta userscript normal `fetch` ile çalışır; Nextcloud sunucunuz CORS'u kısıtlıyorsa
-  yazma istekleri engellenebilir. Masaüstünde `GM_xmlhttpRequest` kullanıldığı için kısıtlama yoktur.
-  (Bir ara web sunucusuna gerek kalmadan tam çözüm için Nextcloud'da CORS iznine izin verin.)
-- **TMDb araması:** Kütüphaneye ekleme, backend'in `/search` (TMDb) ucundan meta ile yapılır.
-  TMDb anahtarı yapılandırılmamışsa öğeler yalnızca başlık ile oluşturulur (`tmdb_id` sonradan
-  doldurulmaz).
+Rozete dokun, **Geliştirici** düğmesine bas (Tampermonkey menüsünde de var). Altta açılan panel oynatıcının,
+senkronun ve o bölümün kaydının durumunu canlı gösterir; günlükte son 200 olay ve hata bulunur.
 
-## Veri / güvenlik
+**Raporu kopyala** hepsini metin olarak alır. Raporda GitHub anahtarı yoktur ama izlediğin bölümün adı vardır.
+Günlük yalnızca o cihazda durur.
 
-- Parola, yalnızca userscript'in kapalı kutusunda (GM değeri / localStorage) saklanır ve her istekte
-  `Authorization: Basic` olarak Nextcloud'unuza gider. Başka hiçbir yere gönderilmez.
-- Kullanılan uçlar (Televisorium OCS):
-  `GET /items`, `POST /items`, `PUT /items/{id}`, `DELETE /items/{id}`,
-  `GET /items/{id}/episodes`, `POST /items/{id}/episodes`, `GET /search?query=`, `GET /settings`.
+## Sınırlar
+
+- Oynatıcı başka bir siteden gömülüyse betik konumu oynatıcının gönderdiği mesajlardan okur (yaklaşık 10
+  saniyede bir). Bu yüzden video önce baştan başlar, 10-15 saniye içinde kaldığın yere atlar.
+- Mesaj göndermeyen bir oynatıcıda yalnızca izlemeye başladığın kaydedilir; otomatik devam çalışmaz.
+- Cihazların saatleri doğru olmalı; çakışmada en yeni kayıt geçerli olur.
+
+## Gizlilik
+
+- Anahtar yalnızca userscript deposunda durur ve yalnızca `api.github.com` adresine gönderilir.
+- Gists izni hesabındaki diğer Gist'lere de erişir.
+- Gizli Gist'i bağlantısını bilen herkes açabilir. İçinde yalnızca izleme geçmişin ve listen vardır.
+- Bir cihazı kaybedersen anahtarı GitHub'dan iptal et.
+
+## Eski sürümden geçiş
+
+Nextcloud / Televisorium senkronu kaldırıldı. Betik, eski sürümün sakladığı Nextcloud giriş bilgilerini
+siler. Güncelleme eskisinin yerine geçsin diye betik ve dosya adı aynı tutuldu.
