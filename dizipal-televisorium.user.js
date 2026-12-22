@@ -1,12 +1,11 @@
 // ==UserScript==
 // @name         Televisorium Sync · Dizipal
 // @namespace    televisorium.dizipal
-// @version      3.2.1
+// @version      3.2.2
 // @description  Removes site ads, video preroll and in-player casino overlays on dizipal*. Syncs watch position and watchlist between your devices through a secret GitHub Gist. Works on desktop (Tampermonkey/Violentmonkey) and iOS (Userscripts).
 // @author       dizipal-sync
-// @match        http*://dizipal*.com/*
-// @match        http*://*.dizipal*.com/*
-// @include      http*://*.dizipal*.com/*
+// @include      /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?\/.*$/
+// @inject-into  content
 // @updateURL    https://raw.githubusercontent.com/MuhammedKpln/dizipal-plus/refs/heads/main/dizipal-televisorium.user.js
 // @downloadURL  https://raw.githubusercontent.com/MuhammedKpln/dizipal-plus/refs/heads/main/dizipal-televisorium.user.js
 // @run-at       document-idle
@@ -28,7 +27,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '3.2.1';
+    var VERSION = '3.2.2';
 
     // ---- Depolama -------------------------------------------------------
     // Userscripts (iOS) yalnızca asenkron GM.* sunar. localStorage bilerek
@@ -552,7 +551,7 @@
     }
     function setText(el, t) { if (el && el.textContent !== t) el.textContent = t; }
 
-    var pillState = ['warn', 'Senkron kapalı · dokun'];
+    var pillState = ['warn', 'Dizipal Plus başlatılıyor…'];
     function setPill(cls, msg) {
         pillState = [cls, msg];
         var p = document.getElementById('dp-pill');
@@ -824,8 +823,9 @@
     }
 
     async function startSync() {
-        await purgeOldSyncData();
         meta = extractMeta();
+        installPill();
+        await purgeOldSyncData();
         if (store) {
             logs = (await load('log', [])).concat(logs).slice(-MAX_LOG);
             own = cleanDoc(await load('own', null));
@@ -839,9 +839,8 @@
             }
         }
         log('bilgi', 'Sayfa açıldı: ' + meta.pageType + (meta.key ? ' · ' + meta.key : ''));
-        if (!canSync) pillState = ['bad', 'Bu betik yöneticisi senkronu desteklemiyor.'];
-        else if (await load('token', '')) pillState = ['warn', 'Eşitleniyor…'];
-        installPill();
+        if (!canSync) setPill('bad', 'Bu betik yöneticisi senkronu desteklemiyor.');
+        else setPill('warn', (await load('token', '')) ? 'Eşitleniyor…' : 'Senkron kapalı · dokun');
         installButtons();
         refreshUi();
         syncAll();
@@ -908,7 +907,7 @@
             } catch (e) { /* noop */ }
             var wrap = pv.parentNode;
             while (wrap && wrap.id !== 'prerollAd' && wrap !== document.body) wrap = wrap.parentNode;
-            if (wrap && wrap.parentNode) { try { wrap.parentNode.removeChild(wrap); } catch (e) { /* noop */ } }
+            if (wrap && wrap !== document.body && wrap.parentNode) { try { wrap.parentNode.removeChild(wrap); } catch (e) { /* noop */ } }
         }
         var ad = document.getElementById('prerollAd');
         if (ad && ad.parentNode) { try { ad.parentNode.removeChild(ad); } catch (e) { /* noop */ } }
@@ -983,14 +982,18 @@
             return;
         }
 
-        startSync().catch(function (e) { console.error('[Dizipal Plus]', e); log('hata', 'Başlatılamadı: ' + (e && e.message)); });
+        startSync().catch(function (e) {
+            setPill('bad', 'Başlatılamadı · ayrıntılar için dokun');
+            console.error('[Dizipal Plus]', e);
+            log('hata', 'Başlatılamadı: ' + (e && e.message));
+        });
 
         var root = document.body || document.documentElement;
         if (root) {
             var obsT = null;
             var obs = new MutationObserver(function () {
                 if (obsT) { clearTimeout(obsT); }
-                obsT = setTimeout(function () { obsT = null; purgeAds(); }, 300);
+                obsT = setTimeout(function () { obsT = null; purgeAds(); installPill(); }, 300);
             });
             obs.observe(root, { childList: true, subtree: true });
         }

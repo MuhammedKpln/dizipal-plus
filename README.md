@@ -20,6 +20,11 @@ dosyayı açıp "Install" de.
 1. App Store'dan ücretsiz "Userscripts" uygulamasını kur ve bir kez aç.
 2. Ayarlar'dan Safari uzantıları içinde Userscripts'i aç, dizipal için izin ver.
 3. `.user.js` dosyasını Userscripts'in klasörüne koy.
+4. Safari'de Dizipal sayfasını aç. Sayfa menüsünden **Userscripts**'i seç ve **Televisorium Sync · Dizipal**
+   satırının etkin olduğunu kontrol et. Sayfayı yenile.
+
+Rozet hiç görünmüyorsa yönlendirme sonrası açılan alan adı için uzantıya izin verildiğini kontrol et.
+Betik `dizipal*.com` ve alt alanlarında çalışır. Güncellerken aynı klasördeki eski dosyanın üzerine yaz.
 
 ## 2. GitHub anahtarı oluştur
 
