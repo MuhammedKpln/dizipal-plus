@@ -41,7 +41,9 @@ Panelde iki cihazda da aynı Gist kodu ve "2 cihaz" yazıyorsa bağlantı tamamd
 
 ## Kullanım
 
-- Konum; durdurunca, sayfadan çıkınca ve izlerken yaklaşık dakikada bir gönderilir.
+- Oynatıcı duraklamayı bildirdiğinde konum hemen gönderilir. İzlerken yaklaşık 20 saniyede bir gönderilir.
+- Cihaz değiştirirken ilk cihazda videoyu durdur ve "Kaydedildi" yazısını bekle. İkinci cihazda
+  bölüm zaten açıksa sekmeye geri dön veya rozete dokunup **Şimdi eşitle**'yi seç.
 - Diğer cihazda aynı bölümü başlatınca video kaldığın yere atlar.
 - Bölümün %90'ı izlenince "izlendi" olur. **İzledim** ve **İzleme Listesi** düğmeleri sayfadadır; liste
   rozetten açılan panelde görünür.
@@ -57,8 +59,11 @@ Günlük yalnızca o cihazda durur.
 
 ## Sınırlar
 
-- Oynatıcı başka bir siteden gömülüyse betik konumu oynatıcının gönderdiği mesajlardan okur (yaklaşık 10
-  saniyede bir). Bu yüzden video önce baştan başlar, 10-15 saniye içinde kaldığın yere atlar.
+- Gömülü oynatıcı `formationfeed.net/i` adresindeyse uzantının bu alan adına erişimi doğrudan
+  video kontrolünü sağlar. Bu çerçevede betik GitHub'a bağlanmaz. Erişim yoksa oynatıcının kendi
+  mesajları kullanılır ve ilk konumun gelmesi 10-15 saniye sürebilir.
+- **Oynatıcı mesajı** gelen süreyi, **Gömülü videoyu sarma** ise hedefi ve sarma sonucunu gösterir.
+  Sarma doğrulanamazsa kaydı korumak için oynatıcıyı gösterilen süreye elle getir.
 - Mesaj göndermeyen bir oynatıcıda yalnızca izlemeye başladığın kaydedilir; otomatik devam çalışmaz.
 - Cihazların saatleri doğru olmalı; çakışmada en yeni kayıt geçerli olur.
 
