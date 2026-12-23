@@ -1,7 +1,11 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const vm = require('node:vm');
-const src = require('node:fs').readFileSync(__dirname + '/dizipal-televisorium.user.js', 'utf8');
+const read = name => require('node:fs').readFileSync(__dirname + '/' + name, 'utf8');
+const src = read('dizipal-televisorium.user.js');
+const player = read('dizipal-player.user.js');
+// Exposes a function of the player script without starting it.
+const playerWith = expose => player.replace('    bindEmbeddedVideo();\n', '    ' + expose + '\n');
 const origin = 'https://cdn.new-player.example:8443';
 const site = 'https://dizipal123.com';
 
@@ -60,7 +64,7 @@ test('embedded video only accepts seek from its Dizipal parent', () => {
     let onMutation, removed = 0;
     const document = { addEventListener, querySelectorAll: () => [],
         getElementById: id => id === 'nogay-notf' ? { remove() { removed++; } } : null };
-    vm.runInNewContext(src, { location: { origin }, MutationObserver: class {
+    vm.runInNewContext(player, { location: { origin }, MutationObserver: class {
         constructor(fn) { onMutation = fn; }
         observe() {}
     }, window: { parent, top: parent, addEventListener }, document });
@@ -71,6 +75,9 @@ test('embedded video only accepts seek from its Dizipal parent', () => {
     assert.equal(onMutation, undefined);
     assert.equal(sent.length, 0);
     events.message({ source: parent, origin: site, data: { dp: 'hello' } });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].dp, 'bound');
+    assert.equal(sent[0].version, player.match(/@version\s+(\S+)/)[1]);
     assert.equal(removed, 1);
     onMutation();
     assert.equal(removed, 2);
@@ -90,9 +97,23 @@ test('unrelated top pages do not initialize storage, DOM or network', () => {
     const window = {};
     window.parent = window.top = window;
     for (const origin of ['https://other.example', site + '.example', 'https://formationfeed.net']) {
-        vm.runInNewContext(src, { window, location: { origin },
-            get GM() { throw Error('unexpected GM access'); } });
+        for (const script of [src, player]) {
+            vm.runInNewContext(script, { window, location: { origin },
+                get GM() { throw Error('unexpected GM access'); } });
+        }
     }
+});
+
+test('neither script asks to run on every site and the player has no privileges', () => {
+    const rules = s => [...s.matchAll(/^\/\/ @(?:match|include)\s+(\S+)/gm)].map(m => m[1]);
+    const dizipalRule = rules(src)[0];
+    assert.deepEqual(rules(src), [dizipalRule]);
+    assert.deepEqual(rules(player), ['https://formationfeed.net/*', dizipalRule]);
+    const re = new RegExp(dizipalRule.slice(1, -1));
+    for (const url of [site + '/', 'https://www.dizipal1.com/bolum/x', 'http://dizipal.com:80/']) assert.match(url, re);
+    for (const url of ['https://example.com/', site + '.example/', 'https://example.com/?u=' + site + '/']) assert.doesNotMatch(url, re);
+    assert.deepEqual([...player.matchAll(/^\/\/ @grant\s+(\S+)/gm)].map(m => m[1]), ['none']);
+    for (const s of [src, player]) assert.equal(s.match(/@version\s+(\S+)/)[1], s.match(/var VERSION = '(.+)'/)[1]);
 });
 
 test('new remote progress seeks an open frame and failed seeks preserve the record', async () => {
@@ -159,14 +180,13 @@ test('embedded autoplay clicks a delayed player button once and leaves paused me
             closest: selector => selector.startsWith('#vplayer') ? {querySelector: () => video} : null,
             click() { attempts++; }
         };
-        const window = {};
-        window.parent = window.top = window;
+        const window = { parent: {} };
+        window.top = window.parent;
         const document = {
             addEventListener() {}, removeEventListener() {},
             querySelectorAll: selector => mounted && selector.includes('.jw-icon-display') ? [button] : []
         };
-        vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) +
-            'window.start = enableAutoplay; })();', {
+        vm.runInNewContext(playerWith('window.start = enableAutoplay;'), {
             window, document, location: { origin: site },
             MutationObserver: class {
                 constructor(fn) { update = fn; }
@@ -177,7 +197,7 @@ test('embedded autoplay clicks a delayed player button once and leaves paused me
             setTimeout(fn, ms) { if (ms === 1200) retry = fn; return 1; },
             clearTimeout() {}
         });
-        window.start(true, () => notify++);
+        window.start(() => notify++);
         mounted = true;
         update();
         if (retry) retry();
@@ -188,10 +208,12 @@ test('embedded autoplay clicks a delayed player button once and leaves paused me
 });
 
 test('autoplay retries muted only on permission denial and respects manual pause', async () => {
-    const window = {};
-    window.parent = window.top = window;
-    vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) +
-        'window.start = playOnce; })();', { window, location: { origin: site } });
+    const window = { parent: {} };
+    window.top = window.parent;
+    vm.runInNewContext(playerWith('window.start = playOnce;'), { window, location: { origin: site } });
+    // Both scripts carry the same helper because they install separately.
+    const body = s => s.slice(s.indexOf('    async function playOnce('), s.indexOf('\n    }\n', s.indexOf('    async function playOnce(')));
+    assert.equal(body(src), body(player));
     const attempts = [];
     const v = { paused: true, muted: false, played: {length: 0}, async play() {
         attempts.push(this.muted);
