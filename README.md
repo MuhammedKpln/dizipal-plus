@@ -49,6 +49,22 @@ Bu anahtar çalışmazsa klasik anahtar (Tokens (classic)) oluştur ve yalnızca
 Her cihazda dizipal'ı aç, sağ alttaki rozete dokun, **GitHub anahtarını gir** de ve aynı anahtarı yapıştır.
 Panelde iki cihazda da aynı Gist kodu ve "2 cihaz" yazıyorsa bağlantı tamamdır.
 
+## Yeni bölümleri takip et
+
+Dizi veya bölüm sayfasında Dizipal Plus'ın **İzleme Listesi** düğmesine bas. Düğme **Listede ✓**
+olunca takip başlar. Sitenin kendi **Listeye Ekle** düğmesi ayrı bir listeyi yönetir.
+
+Ana sayfada **İzlemeye Devam Et** ile **Trend Diziler** arasında **Yeni Bölümler** sırası görünür.
+Kartı seçtiğinde doğrudan bölüm açılır. Yeni bölüm yoksa sıra gizlenir.
+
+- Betik, takibe başladığında sayfada bulunan son bölümden ve izlediğin en ileri bölümden sonraki
+  bölümleri gösterir. İzlediğin veya en az 30 saniye devam ettiğin bölümler bu sıradan çıkar.
+- Önceden eklediğin diziler için izleme geçmişin kullanılır. Geçmiş yoksa ana sayfadaki güncel
+  bölümlerle başlanır ve dizi sayfasındaki sonraki değişiklikler takip edilir.
+- Ana sayfa açılınca **Son Bölümler** hemen taranır. Betik ayrıca takip ettiğin dizilerin
+  Dizipal sayfalarını sırayla kontrol eder ve dizi başına son 20 bölümü cihazda 30 dakika
+  önbelleğe alır. Ana sayfa açık ve görünür kaldığında kontrol tekrarlanır.
+
 ## Kullanım
 
 - Film veya bölüm sayfasını açtığında betik kapağı açar ve desteklenen gömülü oynatıcının

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Televisorium Sync · Dizipal
 // @namespace    televisorium.dizipal
-// @version      3.4.2
-// @description  Removes site ads, video preroll and in-player casino overlays on dizipal*. Syncs watch position and watchlist between your devices through a secret GitHub Gist. Works on desktop (Tampermonkey/Violentmonkey) and iOS (Userscripts).
+// @version      3.5.0
+// @description  Shows new episodes of followed shows, resumes playback, removes ads and syncs progress and watchlists via a secret GitHub Gist on desktop and iOS.
 // @author       dizipal-sync
 // @match        https://*/*
 // @match        http://*/*
@@ -28,7 +28,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '3.4.2';
+    var VERSION = '3.5.0';
     var dizipal = /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?$/;
     // Sağlayıcı değişebilir. Yalnızca üst sayfanın doğrudan çocukları komut bekler.
     if (window.parent !== window && window.parent === window.top) bindEmbeddedVideo();
@@ -160,7 +160,8 @@
         Object.keys(d.list || {}).forEach(function (k) {
             var e = d.list[k];
             if (!/^(tv|movie):/.test(k) || !e || typeof e !== 'object') return;
-            out.list[k] = { title: str(e.title, 120), url: safePath(str(e.url, 200)), on: e.on === true, ts: num(e.ts) };
+            out.list[k] = { title: str(e.title, 120), url: safePath(str(e.url, 200)), on: e.on === true,
+                ts: num(e.ts), baseline: num(e.baseline) };
         });
         return out;
     }
@@ -820,6 +821,10 @@
     function setListed(key, info, on) {
         var prev = listOf(key), patch = emptyDoc();
         patch.list[key] = { title: str(info.title, 120), url: info.url, on: on, ts: Math.max(Date.now(), prev ? prev.ts + 1 : 0) };
+        if (on && key.indexOf('tv:') === 0) {
+            var episodes = episodeLinks(document, key);
+            if (episodes.length) patch.list[key].baseline = episodes[0].number;
+        }
         persist(patch).then(refreshUi, function () { /* noop */ });
         refreshUi();
         pushLater(true);
@@ -870,8 +875,10 @@
     }
     function renderNow() {
         if (!meta || meta.pageType !== 'home') return;
-        var html = continueItems().map(continueCard).join('');
-        var box = document.getElementById('dp-now');
+        renderShelf('dp-now', 'İzlemeye Devam Et', continueItems().map(continueCard).join(''));
+    }
+    function renderShelf(id, heading, html) {
+        var box = document.getElementById(id);
         if (!html) {
             if (box && box.__dpResize) box.__dpResize.disconnect();
             if (box) box.remove();
@@ -880,14 +887,17 @@
         if (!box) {
             var main = document.querySelector('main');
             if (!main) return;
-            var a = main.querySelector('.trending-section') || main.querySelector('.section');
+            var a = (id === 'dp-now' && main.querySelector('#dp-releases')) ||
+                main.querySelector('.trending-section') || main.querySelector('.section');
             box = document.createElement('section');
-            box.id = 'dp-now';
-            box.setAttribute('aria-labelledby', 'dp-now-heading');
-            box.innerHTML = '<div class="dp-heading"><h2 id="dp-now-heading" class="section-title">İzlemeye Devam Et</h2>' +
+            box.id = id;
+            box.className = 'dp-shelf';
+            box.setAttribute('aria-labelledby', id + '-heading');
+            box.innerHTML = '<div class="dp-heading"><h2 id="' + id + '-heading" class="section-title">' + heading + '</h2>' +
                 '<button type="button" aria-label="Öncekiler">‹</button><button type="button" aria-label="Sonrakiler">›</button></div>' +
                 '<div class="dp-row"></div>';
             if (a) a.parentNode.insertBefore(box, a);
+            else if (id === 'dp-releases' && main.querySelector('#dp-now')) main.querySelector('#dp-now').after(box);
             else main.prepend(box);
             var row = box.querySelector('.dp-row'), buttons = box.querySelectorAll('button');
             function updateArrows() {
@@ -911,6 +921,119 @@
             box.__dpHtml = html;
             box.querySelector('.dp-row').innerHTML = html;
             box.__dpUpdate();
+        }
+    }
+    // Bölüm sırası metin olarak karşılaştırılamaz (ör. 10. bölüm, 9. bölümden sonra).
+    var releaseCache = {}, checkingReleases = false, releaseRetry = {};
+    var RELEASE_TTL = 30 * 60 * 1000;
+    function episodeLink(a) {
+        var path;
+        try { path = new URL(a.getAttribute('href'), location.origin).pathname; } catch (e) { return null; }
+        var match = path.match(/^\/bolum\/([a-z0-9-]+)-(\d{1,5})-sezon-(\d{1,5})-bolum\/?$/);
+        if (!match) return null;
+        var season = Number(match[2]), episode = Number(match[3]), img = a.querySelector('img');
+        return { key: 'tv:' + match[1], number: season * 100000 + episode, season: season, episode: episode,
+            url: path, poster: img ? img.getAttribute('data-src') || img.getAttribute('src') : '' };
+    }
+    function episodeLinks(root, key) {
+        var result = new Map();
+        root.querySelectorAll('a[href*="/bolum/"]').forEach(function (a) {
+            var ep = episodeLink(a);
+            if (ep && ep.key === key) result.set(ep.number, ep);
+        });
+        return Array.from(result.values()).sort(function (a, b) { return b.number - a.number; });
+    }
+    function followedShows(list) {
+        return Object.keys(list).filter(function (k) { return /^tv:[a-z0-9-]+$/.test(k) && list[k].on; });
+    }
+    function releaseCards(all, feed, cache) {
+        var last = {}, cards = [];
+        Object.keys(all.items).forEach(function (k) {
+            var m = k.match(/^(tv:[a-z0-9-]+):(\d+):(\d+)$/), e = all.items[k];
+            if (!m || (!e.watched && (e.est || e.pos < 30))) return;
+            last[m[1]] = Math.max(last[m[1]] || 0, Number(m[2]) * 100000 + Number(m[3]));
+        });
+        followedShows(all.list).forEach(function (key) {
+            var show = all.list[key], stored = cache[key], recent = feed[key] || [];
+            if (stored && stored.followed !== show.ts) stored = null;
+            var cutoff = Math.max(show.baseline || 0, last[key] || 0);
+            if (!cutoff && stored) cutoff = stored.baseline;
+            // Eski sürümden gelen geçmişsiz listelerde tüm arşivi yeni sayma.
+            var entries = recent.concat(stored && cutoff ? stored.episodes : []);
+            var seen = new Set();
+            entries.forEach(function (ep) {
+                if (ep.number <= cutoff || seen.has(ep.number)) return;
+                seen.add(ep.number);
+                cards.push({ title: show.title, url: ep.url, season: ep.season, episode: ep.episode,
+                    poster: ep.poster || (stored && stored.poster), rank: ep.rank });
+            });
+        });
+        return cards.sort(function (a, b) { return (a.rank || Infinity) - (b.rank || Infinity); });
+    }
+    function homeEpisodes() {
+        var feed = {};
+        document.querySelectorAll('a.episode-list-item[href]').forEach(function (a, i) {
+            var ep = episodeLink(a);
+            if (!ep) return;
+            ep.rank = i + 1;
+            (feed[ep.key] || (feed[ep.key] = [])).push(ep);
+        });
+        return feed;
+    }
+    function renderReleases() {
+        var html = releaseCards(mergeDocs(others, own), homeEpisodes(), releaseCache).map(function (ep) {
+            var image = /^https?:\/\//.test(ep.poster) ? '<img src="' + esc(ep.poster) + '" alt="" loading="lazy">' : '';
+            return '<a class="dp-card" href="' + esc(ep.url) + '"><span class="dp-cover">' + image +
+                '<span class="dp-play" aria-hidden="true">▶</span></span><strong>' + esc(ep.title) +
+                '</strong><span class="dp-detail">Sezon ' + ep.season + ' · Bölüm ' + ep.episode + '</span></a>';
+        }).join('');
+        renderShelf('dp-releases', 'Yeni Bölümler', html);
+    }
+    async function checkReleases() {
+        if (checkingReleases || document.hidden) return;
+        checkingReleases = true;
+        try {
+            var keys = followedShows(mergeDocs(others, own).list);
+            var active = new Set(keys);
+            Object.keys(releaseCache).forEach(function (key) {
+                if (!active.has(key)) delete releaseCache[key];
+            });
+            for (var i = 0; i < keys.length && !document.hidden; i++) {
+                var key = keys[i], show = listOf(key), prev = releaseCache[key];
+                if (!show || !show.on || releaseRetry[key] > Date.now() ||
+                    (prev && prev.followed === show.ts && Date.now() - prev.checked < RELEASE_TTL)) continue;
+                var controller = new AbortController();
+                var timer = setTimeout(function () { controller.abort(); }, 10000);
+                try {
+                    var res = await fetch('/dizi/' + key.slice(3), { signal: controller.signal, mode: 'same-origin' });
+                    if (res.status === 429 || res.status === 403) {
+                        keys.slice(i).forEach(function (k) { releaseRetry[k] = Date.now() + RELEASE_TTL; });
+                        break;
+                    }
+                    if (!res.ok) throw Error('HTTP ' + res.status);
+                    var template = document.createElement('template');
+                    template.innerHTML = await res.text();
+                    var episodes = episodeLinks(template.content, key).slice(0, 20);
+                    if (!listOf(key) || listOf(key).ts !== show.ts) continue;
+                    if (!episodes.length) throw Error('Bölüm listesi okunamadı');
+                    var og = template.content.querySelector('meta[property="og:image"]');
+                    var baseline = episodes[0].number;
+                    if (prev && prev.followed === show.ts) baseline = prev.baseline;
+                    else (homeEpisodes()[key] || []).forEach(function (ep) { baseline = Math.min(baseline, ep.number - 1); });
+                    releaseCache[key] = { checked: Date.now(), followed: show.ts, episodes: episodes,
+                        poster: og ? og.content : '', baseline: baseline };
+                    renderReleases();
+                    if (store) await save('releases', releaseCache);
+                } catch (e) {
+                    releaseRetry[key] = Date.now() + 300000;
+                    log('hata', 'Yeni bölümler kontrol edilemedi: ' + show.title + ' · ' + e.message);
+                } finally { clearTimeout(timer); }
+                if (i + 1 < keys.length) await new Promise(function (r) { setTimeout(r, 900); });
+            }
+        } finally {
+            checkingReleases = false;
+            // Eşitleme devam eden bir tarama sırasında yeni takipler getirmiş olabilir.
+            if (active && followedShows(mergeDocs(others, own).list).some(function (k) { return !active.has(k); })) checkReleases();
         }
     }
     function renderList() {
@@ -939,6 +1062,7 @@
             toggleBtn('dp-btn-watched', !!(i && i.watched), 'İzlendi ✓', 'İzledim');
         }
         renderNow();
+        if (meta && meta.pageType === 'home') { renderReleases(); checkReleases(); }
         renderList();
         refreshInfo();
     }
@@ -1112,6 +1236,7 @@
             logs = (await load('log', [])).concat(logs).slice(-MAX_LOG);
             own = cleanDoc(await load('own', null));
             others = cleanDoc(await load('others', null));
+            if (meta.pageType === 'home') releaseCache = (await load('releases', {})) || {};
             // Sayfa kapanırken yazılmış son konumları içeri al.
             var keys = (await store.keys()) || [];
             for (var i = 0; i < keys.length; i++) {
@@ -1128,6 +1253,7 @@
         syncAll();
         findVideos();
         if (meta.key) { bindPlayerMessages(); enableAutoplay(false); startEstimate(); }
+        if (meta.pageType === 'home') setInterval(checkReleases, 5 * 60 * 1000);
 
         var t = null;
         new MutationObserver(function () {
@@ -1135,8 +1261,16 @@
             t = setTimeout(function () { t = null; findVideos(); installButtons(); }, 300);
         }).observe(document.body, { childList: true, subtree: true });
 
-        document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) { syncAll(); return; }
+        document.addEventListener('visibilitychange', async function () {
+            if (!document.hidden) {
+                if (meta.pageType === 'home' && store) {
+                    await chain;
+                    own = mergeDocs(own, cleanDoc(await load('own', null)));
+                    refreshUi();
+                }
+                syncAll();
+                return;
+            }
             var o = activeVideo && activeVideo.__dpState();
             if (o) record(o, true);
             if (pushTimer) pushNow();
@@ -1231,22 +1365,22 @@
             '.dp-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}' +
             '.dp-btn{background:#141414;border:1px solid #3f3f3f;color:#e5e5e5;border-radius:6px;padding:8px 12px;font:12px Inter,Segoe UI,sans-serif;cursor:pointer}.dp-btn:hover{border-color:#e50914}.dp-btn.active{background:#e50914;border-color:#e50914;color:#fff}' +
             '.dp-kicker{font-size:12px;font-weight:700;color:#e50914;margin:12px 0 6px}.dp-sub{font-size:12px;color:#8b949e;line-height:1.5}' +
-            '#dp-now{margin:22px auto 30px;max-width:100%;min-width:0;color:#fafafa;text-align:left}' +
-            '#dp-now .dp-heading{display:flex;align-items:center;gap:6px;margin-bottom:12px}' +
-            '#dp-now h2{margin:0 auto 0 0;font-size:clamp(18px,3vw,24px);color:inherit}' +
-            '#dp-now button{width:36px;height:36px;background:#1f1f1f;color:white;font:26px/1 sans-serif;border:0;border-radius:50%;cursor:pointer;padding:0}' +
-            '#dp-now button[hidden]{display:none}#dp-now button:disabled{opacity:.35;cursor:default}' +
-            '#dp-now .dp-row{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:thin;padding:4px 3px 10px}' +
-            '#dp-now .dp-card{flex:0 0 min(78%,270px);min-width:0;scroll-snap-align:start;display:block;text-decoration:none;color:inherit}' +
-            '#dp-now .dp-cover{display:block;position:relative;overflow:hidden;aspect-ratio:16/9;border-radius:8px;background:linear-gradient(125deg,#38232a,#17181b)}' +
-            '#dp-now img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 32%}' +
-            '#dp-now .dp-play,#dp-now .dp-time{position:absolute;background:#000c;color:white}' +
-            '#dp-now .dp-play{top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;border-radius:50%;font:16px/40px sans-serif;text-align:center;text-indent:3px}' +
-            '#dp-now .dp-time{bottom:11px;right:9px;padding:2px 6px;border-radius:3px;font:12px/1.5 system-ui;font-variant-numeric:tabular-nums}' +
-            '#dp-now .dp-track{position:absolute;inset:auto 0 0;height:4px;background:#777}#dp-now .dp-track span{display:block;background:#ff2635;height:100%}' +
-            '#dp-now strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;line-height:1.4;margin-top:8px}' +
-            '#dp-now .dp-detail{color:#bcbcc2;font-size:13px;line-height:1.5}' +
-            '#dp-now a:hover .dp-play,#dp-now button:enabled:hover{background:#d50916}#dp-now :focus-visible{outline:2px solid white;outline-offset:1px}' +
+            '.dp-shelf{margin:22px auto 30px;max-width:100%;min-width:0;color:#fafafa;text-align:left}' +
+            '.dp-shelf .dp-heading{display:flex;align-items:center;gap:6px;margin-bottom:12px}' +
+            '.dp-shelf h2{margin:0 auto 0 0;font-size:clamp(18px,3vw,24px);color:inherit}' +
+            '.dp-shelf button{width:36px;height:36px;background:#1f1f1f;color:white;font:26px/1 sans-serif;border:0;border-radius:50%;cursor:pointer;padding:0}' +
+            '.dp-shelf button[hidden]{display:none}.dp-shelf button:disabled{opacity:.35;cursor:default}' +
+            '.dp-shelf .dp-row{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:thin;padding:4px 3px 10px}' +
+            '.dp-shelf .dp-card{flex:0 0 min(78%,270px);min-width:0;scroll-snap-align:start;display:block;text-decoration:none;color:inherit}' +
+            '.dp-shelf .dp-cover{display:block;position:relative;overflow:hidden;aspect-ratio:16/9;border-radius:8px;background:linear-gradient(125deg,#38232a,#17181b)}' +
+            '.dp-shelf img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 32%}' +
+            '.dp-shelf .dp-play,.dp-shelf .dp-time{position:absolute;background:#000c;color:white}' +
+            '.dp-shelf .dp-play{top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;border-radius:50%;font:16px/40px sans-serif;text-align:center;text-indent:3px}' +
+            '.dp-shelf .dp-time{bottom:11px;right:9px;padding:2px 6px;border-radius:3px;font:12px/1.5 system-ui;font-variant-numeric:tabular-nums}' +
+            '.dp-shelf .dp-track{position:absolute;inset:auto 0 0;height:4px;background:#777}.dp-shelf .dp-track span{display:block;background:#ff2635;height:100%}' +
+            '.dp-shelf strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;line-height:1.4;margin-top:8px}' +
+            '.dp-shelf .dp-detail{color:#bcbcc2;font-size:13px;line-height:1.5}' +
+            '.dp-shelf a:hover .dp-play,.dp-shelf button:enabled:hover{background:#d50916}.dp-shelf :focus-visible{outline:2px solid white;outline-offset:1px}' +
             '#dp-panel{position:fixed;inset:0;z-index:2147483001;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px}' +
             '.dp-inner{background:#141414;border:1px solid #333;border-radius:12px;padding:20px;max-width:440px;width:100%;box-sizing:border-box;color:#e5e5e5;font:13px Inter,Segoe UI,sans-serif;max-height:85vh;overflow:auto}' +
             '.dp-head{display:flex;justify-content:space-between;align-items:center;font-size:17px;margin-bottom:10px}' +

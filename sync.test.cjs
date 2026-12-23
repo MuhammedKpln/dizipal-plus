@@ -5,6 +5,34 @@ const src = require('node:fs').readFileSync(__dirname + '/dizipal-televisorium.u
 const origin = 'https://cdn.new-player.example:8443';
 const site = 'https://dizipal123.com';
 
+test('new episodes use exact followed slugs, numeric seasons and merged watch progress', () => {
+    const window = {};
+    window.parent = window.top = window;
+    vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) +
+        'Object.assign(window, {episodeLinks, releaseCards, cleanDoc, mergeDocs}); })();',
+        {window, URL, location: {origin: site}});
+    const key = 'tv:show-1';
+    const links = ['show-1-2-sezon-9', 'show-1-2-sezon-10', 'show-1-3-sezon-1',
+        'show-1-3-sezon-1', 'show-11-3-sezon-2'].map(slug => ({
+        getAttribute: () => site + '/bolum/' + slug + '-bolum?source=test', querySelector: () => null
+    }));
+    const episodes = window.episodeLinks({querySelectorAll: () => links}, key);
+    assert.deepEqual(Array.from(episodes, e => e.number), [300001, 200010, 200009]);
+    const local = window.cleanDoc({list: {
+        [key]: { on: true, ts: 1, baseline: 200009 },
+        'movie:test': {on: true}, 'tv:other': {on: false}
+    }});
+    const cache = { [key]: {followed: 1, episodes} };
+    const feed = { [key]: [episodes[0]], 'tv:other': episodes, 'movie:test': episodes };
+    const result = doc => Array.from(window.releaseCards(doc, feed, cache), e => e.url);
+    assert.deepEqual(result(local), ['/bolum/show-1-3-sezon-1-bolum', '/bolum/show-1-2-sezon-10-bolum']);
+    const remote = window.cleanDoc({items: {'tv:show-1:2:10': {watched: true}}});
+    assert.deepEqual(result(window.mergeDocs(local, remote)), ['/bolum/show-1-3-sezon-1-bolum']);
+    remote.items['tv:show-1:3:1'] = {pos: 42, dur: 3000};
+    assert.deepEqual(result(window.mergeDocs(local, remote)), []);
+    assert.deepEqual(result(window.mergeDocs(local, {items: {}, list: {[key]: {ts: 2, on: false}}})), []);
+});
+
 test('home row merges devices, sorts by recency and drops completed or estimated items', () => {
     const item = (pos, ts, extra = {}) => ({ title: 'Film & <test>', url: '/film/test', pos, dur: 1000, seen: ts, ts, ...extra });
     const window = {};
