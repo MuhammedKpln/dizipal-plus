@@ -5,18 +5,47 @@ const src = require('node:fs').readFileSync(__dirname + '/dizipal-televisorium.u
 const origin = 'https://cdn.new-player.example:8443';
 const site = 'https://dizipal123.com';
 
+test('home row merges devices, sorts by recency and drops completed or estimated items', () => {
+    const item = (pos, ts, extra = {}) => ({ title: 'Film & <test>', url: '/film/test', pos, dur: 1000, seen: ts, ts, ...extra });
+    const window = {};
+    window.parent = window.top = window;
+    const ctx = { window, location: { origin: site },
+        local: { 'movie:film': item(450, 3), 'tv:done': item(900, 6), 'tv:short': item(29, 7) },
+        remote: { 'movie:film': item(300, 1), 'tv:estimate': item(100, 8, { est: true }),
+            'tv:episode': item(600, 5, { watched: true, url: '/bolum/test' }) } };
+    vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) + `
+        own = cleanDoc({items: local});
+        others = cleanDoc({items: remote});
+        window.cards = continueItems().map(continueCard);
+    })();`, ctx);
+    const cards = ctx.window.cards;
+    assert.equal(cards.length, 2);
+    assert.match(cards[0], /href="\/bolum\/test"/);
+    assert.match(cards[1], /45.00%/);
+    assert.match(cards[1], /Film &amp; &lt;test&gt;/);
+});
+
 test('embedded video only accepts seek from its Dizipal parent', () => {
     const sent = [], events = {};
     const parent = { postMessage: m => sent.push(m) };
     const addEventListener = (name, fn) => { events[name] = fn; };
-    vm.runInNewContext(src, { location: { origin },
-        window: { parent, top: parent, addEventListener }, document: { addEventListener, querySelectorAll: () => [] } });
+    let onMutation, removed = 0;
+    const document = { addEventListener, querySelectorAll: () => [],
+        getElementById: id => id === 'nogay-notf' ? { remove() { removed++; } } : null };
+    vm.runInNewContext(src, { location: { origin }, MutationObserver: class {
+        constructor(fn) { onMutation = fn; }
+        observe() {}
+    }, window: { parent, top: parent, addEventListener }, document });
     const video = { tagName: 'VIDEO', duration: 6000, currentTime: 50, paused: false };
     events.message({ source: parent, origin: site + '.example', data: { dp: 'hello' } });
     events.message({ source: {}, origin: site, data: { dp: 'hello' } });
     assert.equal(events.playing, undefined);
+    assert.equal(onMutation, undefined);
     assert.equal(sent.length, 0);
     events.message({ source: parent, origin: site, data: { dp: 'hello' } });
+    assert.equal(removed, 1);
+    onMutation();
+    assert.equal(removed, 2);
     events.playing({ target: video });
     assert.equal(sent.at(-1).time, 50);
     const data = { dp: 'seek', time: 3000 };
@@ -40,7 +69,7 @@ test('unrelated top pages do not initialize storage, DOM or network', () => {
 
 test('new remote progress seeks an open frame and failed seeks preserve the record', async () => {
     const sent = [], saved = [];
-    const frame = { tagName: 'IFRAME', src: 'https://redirect.example/embed',
+    const frame = { tagName: 'IFRAME', src: 'https://redirect.example/embed', closest: () => true,
         contentWindow: { postMessage: (m, destination) => sent.push({ ...m, destination }) } };
     let receive, onLoad;
     const ctx = {
@@ -67,7 +96,7 @@ test('new remote progress seeks an open frame and failed seeks preserve the reco
     const report = time => receive({ source: frame.contentWindow, origin,
         data: { dp: 'position', time, duration: 6000, paused: true } });
     await pull(3200, 1);
-    assert.deepEqual(sent, [{ dp: 'hello', destination: '*' }]);
+    assert.deepEqual(sent, [{ dp: 'hello', autoplay: true, destination: '*' }]);
     await receive({ source: frame.contentWindow, origin: 'null', data: { dp: 'position', time: 80, duration: 6000 } });
     assert.equal(sent.length, 1);
     const pending = report(80);
@@ -91,4 +120,63 @@ test('new remote progress seeks an open frame and failed seeks preserve the reco
     await receive({ source: frame.contentWindow, origin: 'https://different.example',
         data: { wt: 'progress', time: 50, duration: 6000 } });
     assert.deepEqual(sent.at(-1), { wt: 'resume', time: 450, destination: 'https://different.example' });
+});
+
+test('embedded autoplay clicks a delayed player button once and leaves paused media alone', () => {
+    for (const alreadyPlayed of [false, true]) {
+        let mounted = false, attempts = 0, notify = 0, update, retry;
+        const video = { paused: true, played: {length: alreadyPlayed ? 1 : 0} };
+        const button = {
+            getClientRects: () => [1],
+            closest: selector => selector.startsWith('#vplayer') ? {querySelector: () => video} : null,
+            click() { attempts++; }
+        };
+        const window = {};
+        window.parent = window.top = window;
+        const document = {
+            addEventListener() {}, removeEventListener() {},
+            querySelectorAll: selector => mounted && selector.includes('.jw-icon-display') ? [button] : []
+        };
+        vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) +
+            'window.start = enableAutoplay; })();', {
+            window, document, location: { origin: site },
+            MutationObserver: class {
+                constructor(fn) { update = fn; }
+                observe() {}
+                disconnect() {}
+            },
+            getComputedStyle: () => ({visibility: 'visible'}),
+            setTimeout(fn, ms) { if (ms === 1200) retry = fn; return 1; },
+            clearTimeout() {}
+        });
+        window.start(true, () => notify++);
+        mounted = true;
+        update();
+        if (retry) retry();
+        update();
+        assert.equal(attempts, alreadyPlayed ? 0 : 1);
+        assert.equal(notify, attempts);
+    }
+});
+
+test('autoplay retries muted only on permission denial and respects manual pause', async () => {
+    const window = {};
+    window.parent = window.top = window;
+    vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) +
+        'window.start = playOnce; })();', { window, location: { origin: site } });
+    const attempts = [];
+    const v = { paused: true, muted: false, played: {length: 0}, async play() {
+        attempts.push(this.muted);
+        if (!this.muted) throw {name: 'NotAllowedError'};
+        this.played.length = 1;
+    }};
+    await window.start(v);
+    await window.start(v);
+    assert.equal(v.playsInline, true);
+    assert.deepEqual(attempts, [false, true]);
+    v.played.length = 0;
+    v.muted = false;
+    v.play = async () => { attempts.push(v.muted); throw {name: 'AbortError'}; };
+    await window.start(v);
+    assert.deepEqual(attempts, [false, true, false]);
 });

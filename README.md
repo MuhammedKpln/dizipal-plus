@@ -51,6 +51,18 @@ Panelde iki cihazda da aynı Gist kodu ve "2 cihaz" yazıyorsa bağlantı tamamd
 
 ## Kullanım
 
+- Film veya bölüm sayfasını açtığında betik kapağı açar ve desteklenen gömülü oynatıcının
+  ortasındaki Play düğmesine bir kez basar. Bu adımı Geliştirici günlüğünden kontrol edebilirsin.
+  Oynatma başlamazsa betik videoyu doğrudan başlatmayı dener.
+  Tarayıcı sesli oynatmaya izin vermezse sessiz dener. Sesi oynatıcıdan açabilirsin.
+  Tarayıcı iki denemeyi de engellerse oynat düğmesine dokun. Elle duraklatınca otomatik başlamaz.
+- Gömülü videoda otomatik başlatma için uzantıya oynatıcı alan adında da izin ver.
+- Ana sayfada **İzlemeye Devam Et**, Trend Diziler'in üzerinde en son izlediğin 20 yarım kalmış
+  film ve bölümü gösterir. Kartı seçerek bölüm veya film sayfasını açabilirsin. En az 30 saniyelik,
+  süresi bilinen gerçek konumlar gösterilir. %90'a ulaşmış içerikler ve tahmini kayıtlar görünmez.
+  Uygun kayıt yoksa bu sıra gizlenir.
+- Oynatıcının içindeki bonus penceresini kaldırmak için uzantıya oynatıcı alan adında da izin ver.
+
 - Oynatıcı duraklamayı bildirdiğinde konum hemen gönderilir. İzlerken yaklaşık 20 saniyede bir gönderilir.
 - Cihaz değiştirirken ilk cihazda videoyu durdur ve "Kaydedildi" yazısını bekle. İkinci cihazda
   bölüm zaten açıksa sekmeye geri dön veya rozete dokunup **Şimdi eşitle**'yi seç.

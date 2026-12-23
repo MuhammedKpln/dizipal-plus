@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Televisorium Sync · Dizipal
 // @namespace    televisorium.dizipal
-// @version      3.3.0
+// @version      3.4.2
 // @description  Removes site ads, video preroll and in-player casino overlays on dizipal*. Syncs watch position and watchlist between your devices through a secret GitHub Gist. Works on desktop (Tampermonkey/Violentmonkey) and iOS (Userscripts).
 // @author       dizipal-sync
 // @match        https://*/*
@@ -28,14 +28,14 @@
 (function () {
     'use strict';
 
-    var VERSION = '3.3.0';
+    var VERSION = '3.4.2';
     var dizipal = /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?$/;
     // Sağlayıcı değişebilir. Yalnızca üst sayfanın doğrudan çocukları komut bekler.
     if (window.parent !== window && window.parent === window.top) bindEmbeddedVideo();
     if (!dizipal.test(location.origin)) return;
 
     function bindEmbeddedVideo() {
-        var host = '', video, last = 0;
+        var host = '', video, last = 0, autoplayEnabled = false;
         function send() {
             if (!host || !video || video.seeking || !(video.duration >= 120) || !isFinite(video.duration)) return;
             last = Date.now();
@@ -48,6 +48,7 @@
             if (!d) return;
             if (d.dp === 'hello' && !host) {
                 host = ev.origin;
+                watchBonusOverlay();
                 ['playing', 'pause', 'seeked', 'timeupdate'].forEach(function (name) {
                     document.addEventListener(name, report, true);
                 });
@@ -56,6 +57,12 @@
                     return !v.paused && v.duration >= 120 && isFinite(v.duration);
                 });
                 if (playing) report({ target: playing, type: 'playing' });
+            }
+            if (d.dp === 'hello' && d.autoplay && !autoplayEnabled && host === ev.origin) {
+                autoplayEnabled = true;
+                enableAutoplay(true, function () {
+                    window.parent.postMessage({ dp: 'play-click' }, host);
+                });
             }
             if (d.dp === 'seek' && host === ev.origin && video && Number.isFinite(d.time) &&
                 d.time >= 0 && d.time < video.duration) video.currentTime = d.time;
@@ -496,6 +503,101 @@
         v.__dpState = function () { return ready ? videoState(v) : null; };
         if (!v.paused) onPlay();
     }
+    // İlk oynatma girişimi dışında duraklatma ve ses kontrolü izleyicide kalır.
+    async function playOnce(v) {
+        if (!v.paused || v.ended || v.played.length) return;
+        v.playsInline = true;
+        try { await v.play(); }
+        catch (err) {
+            if (err.name !== 'NotAllowedError' || v.muted || !v.paused) return;
+            v.muted = true;
+            try { await v.play(); }
+            catch (e) { v.muted = false; }
+        }
+    }
+
+    function embeddedPlayButton() {
+        // Merkezdeki ilk oynatma düğmesi. Kontrol çubuğunun oynat/duraklat düğmesine dokunma.
+        var buttons = document.querySelectorAll(
+            '.jw-state-idle .jw-icon-display, #vplayer .jw-display-icon-display .jw-icon-display,' +
+            '#vplayer :is(button,[role="button"]):is([aria-label="Spela"],[aria-label="Play"],[aria-label="Oynat"]),' +
+            '.video-js:not(.vjs-has-started) .vjs-big-play-button, .plyr:not(.plyr--playing) .plyr__control--overlaid[data-plyr="play"]'
+        );
+        for (var i = 0; i < buttons.length; i++) {
+            var b = buttons[i];
+            if (!b.getClientRects().length || b.disabled || getComputedStyle(b).visibility !== 'visible') continue;
+            if (b.closest('a, #nogay-notf, .ad-container, .preroll-ad, .jw-flag-ads, .jw-controlbar, .jw-state-playing, .jw-state-paused, .jw-state-complete, [aria-disabled="true"]')) continue;
+            return b;
+        }
+        return null;
+    }
+
+    function enableAutoplay(embedded, onClick) {
+        var opened = false, clicked = false, fallbackTimer, stopped = false;
+        function attempt() {
+            if (stopped || document.hidden || fallbackTimer) return;
+            if (!embedded && !opened) {
+                var cover = document.querySelector('.player-cover-overlay');
+                if (cover && cover.getClientRects().length && !cover.closest('a[href]')) {
+                    opened = true;
+                    cover.click();
+                }
+            }
+            var videos = document.querySelectorAll('video:not(#prerollVideo)');
+            if (embedded && !clicked) {
+                var button = embeddedPlayButton();
+                if (button) {
+                    var player = button.closest('#vplayer, .jwplayer, .video-js, .plyr');
+                    var media = player && player.querySelector('video');
+                    if (media && (!media.paused || media.ended || media.played.length)) { stop(); return; }
+                    clicked = true;
+                    // Oynatıcıya kaynağı hazırlaması için zaman ver. Başlamazsa HTML5 yolunu dene.
+                    fallbackTimer = setTimeout(function () { fallbackTimer = null; attempt(); }, 1200);
+                    button.click();
+                    onClick();
+                    return;
+                }
+            }
+            for (var i = 0; i < videos.length; i++) {
+                var v = videos[i];
+                if (v.closest('.preroll-ad, #nogay-notf, .ad-container')) continue;
+                if (!v.getClientRects().length && !(embedded && v.closest('#vplayer, .jwplayer'))) continue;
+                if (!embedded && videos.length > 1 && !v.closest('#mainPlayer,#playerContent,#videoContainer,.video-player-container')) continue;
+                if (!(v.duration >= 120 && isFinite(v.duration)) && !(v.preload === 'none' && !v.readyState && (v.src || v.querySelector('source')))) continue;
+                if (!v.paused || v.ended || v.played.length) { stop(); return; }
+                if (!embedded || clicked) stop();
+                if (!v.__dpTriedPlay) {
+                    v.__dpTriedPlay = true;
+                    playOnce(v);
+                }
+                return;
+            }
+        }
+        function playing(ev) {
+            if (ev.target.tagName === 'VIDEO' && ev.target.id !== 'prerollVideo' && ev.target.duration >= 120) stop();
+        }
+        function stop() {
+            stopped = true;
+            observer.disconnect();
+            clearTimeout(fallbackTimer);
+            document.removeEventListener('playing', playing, true);
+            document.removeEventListener('visibilitychange', attempt);
+            document.removeEventListener('loadedmetadata', attempt, true);
+            document.removeEventListener('canplay', attempt, true);
+            clearTimeout(timer);
+        }
+        var observer = new MutationObserver(attempt);
+        observer.observe(document, embedded ? {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-label', 'src']
+        } : { childList: true, subtree: true });
+        var timer = setTimeout(stop, 60000);
+        document.addEventListener('visibilitychange', attempt);
+        document.addEventListener('playing', playing, true);
+        document.addEventListener('loadedmetadata', attempt, true);
+        document.addEventListener('canplay', attempt, true);
+        attempt();
+    }
+
     function findVideos() {
         if (!meta || !meta.key) return;
         var vs = document.querySelectorAll('video:not(#prerollVideo)');
@@ -547,7 +649,10 @@
         }
         function hello(f) {
             // Yönlendirme sonrası alan adı bilinmeyebilir. İlk mesaj veri içermez.
-            if (f.contentWindow && isPlayer(f)) f.contentWindow.postMessage({ dp: 'hello' }, '*');
+            if (!f.contentWindow || !isPlayer(f)) return;
+            var autoplay = !!f.closest('#mainPlayer,#playerContent,#videoContainer,.video-player-container') ||
+                (f.clientWidth >= 240 && f.clientHeight >= 130 && document.querySelectorAll('iframe').length === 1);
+            f.contentWindow.postMessage({ dp: 'hello', autoplay: autoplay }, '*');
         }
         resumeFrame = function (it) {
             if (!frame || !frame.contentWindow || busy || !(it.pos < duration * 0.9)) return;
@@ -587,6 +692,10 @@
             var from = frameOf(ev.source);
             if (!from || activeVideo || !/^https?:\/\//.test(ev.origin) || !isPlayer(from)) return;
             if (ev.data && ev.data.dp === 'ready') { hello(from); return; }
+            if (ev.data && ev.data.dp === 'play-click') {
+                log('bilgi', 'Gömülü oynatıcının Play düğmesine basıldı');
+                return;
+            }
             var m = readPlayerMessage(ev.data);
             if (!m || (m.dur > 0 && m.dur < 120)) return;
             if (!(m.dur > 0)) m.dur = (itemOf(meta.key) || {}).dur;
@@ -741,25 +850,68 @@
         setText(b, on ? yes : no);
         if (b.classList.contains('active') !== on) b.classList.toggle('active', on);
     }
+    function continueItems() {
+        var all = mergeDocs(others, own).items;
+        // Yeniden izlenen bölümlerde eski "izlendi" işareti kalabilir.
+        return Object.keys(all).map(function (k) { return all[k]; }).filter(function (e) {
+            return /^\/(film|bolum)\//.test(e.url) && !e.est && e.pos >= 30 && e.pos < e.dur * 0.9;
+        }).sort(function (a, b) { return b.seen - a.seen; }).slice(0, 20);
+    }
+    function continueCard(e) {
+        var parts = e.title.split(' · Sezon ');
+        var label = parts[1] ? 'Sezon ' + parts[1] : '';
+        var image = /^https?:\/\//.test(e.poster) ? '<img src="' + esc(e.poster) + '" alt="" loading="lazy">' : '';
+        return '<a class="dp-card" href="' + esc(e.url) + '">' +
+            '<span class="dp-cover">' + image + '<span class="dp-play" aria-hidden="true">▶</span>' +
+            '<span class="dp-time">' + clock(e.pos) + ' / ' + clock(e.dur) + '</span>' +
+            '<span class="dp-track"><span style="width:' + (100 * e.pos / e.dur).toFixed(2) + '%"></span></span></span>' +
+            '<strong>' + esc(parts[0] || e.url) + '</strong><span class="dp-detail">' +
+            (label ? esc(label) + ' · ' : '') + Math.ceil((e.dur - e.pos) / 60) + ' dk kaldı</span></a>';
+    }
     function renderNow() {
         if (!meta || meta.pageType !== 'home') return;
-        var all = mergeDocs(others, own).items, best = null;
-        Object.keys(all).forEach(function (k) { if (all[k].url && (!best || all[k].seen > best.seen)) best = all[k]; });
-        if (!best) return;
-        var sub = best.watched ? 'İzlendi' : (!best.est && best.pos >= 30 ? clock(best.pos) + ' konumunda kaldın' : 'İzlemeye başladın');
-        var html = '<div class="dp-kicker">Son İzlenen <span class="dp-rel">' + ago(best.seen) + '</span></div>' +
-            '<a class="dp-card" href="' + esc(best.url) + '">' +
-            (/^https?:\/\//.test(best.poster) ? '<img src="' + esc(best.poster) + '" alt="" loading="lazy">' : '') +
-            '<div><div class="dp-title">' + esc(best.title) + '</div><div class="dp-sub">' + esc(sub) + '</div></div></a>';
+        var html = continueItems().map(continueCard).join('');
         var box = document.getElementById('dp-now');
-        if (!box) {
-            var a = document.querySelector('main .trending-section') || document.querySelector('main .section') || document.querySelector('main');
-            if (!a || !a.parentNode) return;
-            box = document.createElement('div');
-            box.id = 'dp-now';
-            a.parentNode.insertBefore(box, a);
+        if (!html) {
+            if (box && box.__dpResize) box.__dpResize.disconnect();
+            if (box) box.remove();
+            return;
         }
-        if (box.__dpHtml !== html) { box.__dpHtml = html; box.innerHTML = html; }
+        if (!box) {
+            var main = document.querySelector('main');
+            if (!main) return;
+            var a = main.querySelector('.trending-section') || main.querySelector('.section');
+            box = document.createElement('section');
+            box.id = 'dp-now';
+            box.setAttribute('aria-labelledby', 'dp-now-heading');
+            box.innerHTML = '<div class="dp-heading"><h2 id="dp-now-heading" class="section-title">İzlemeye Devam Et</h2>' +
+                '<button type="button" aria-label="Öncekiler">‹</button><button type="button" aria-label="Sonrakiler">›</button></div>' +
+                '<div class="dp-row"></div>';
+            if (a) a.parentNode.insertBefore(box, a);
+            else main.prepend(box);
+            var row = box.querySelector('.dp-row'), buttons = box.querySelectorAll('button');
+            function updateArrows() {
+                var max = row.scrollWidth - row.clientWidth;
+                buttons[0].hidden = buttons[1].hidden = max <= 1;
+                buttons[0].disabled = row.scrollLeft <= 1;
+                buttons[1].disabled = row.scrollLeft >= max - 1;
+            }
+            buttons.forEach(function (b, i) {
+                b.onclick = function () { row.scrollLeft += (i ? 1 : -1) * row.clientWidth; };
+            });
+            row.onscroll = updateArrows;
+            if (typeof ResizeObserver === 'function') {
+                box.__dpResize = new ResizeObserver(updateArrows);
+                box.__dpResize.observe(row);
+            }
+            box.__dpUpdate = updateArrows;
+            box.addEventListener('error', function (ev) { if (ev.target.tagName === 'IMG') ev.target.remove(); }, true);
+        }
+        if (box.__dpHtml !== html) {
+            box.__dpHtml = html;
+            box.querySelector('.dp-row').innerHTML = html;
+            box.__dpUpdate();
+        }
     }
     function renderList() {
         var box = document.getElementById('dp-list');
@@ -975,7 +1127,7 @@
         refreshUi();
         syncAll();
         findVideos();
-        if (meta.key) { bindPlayerMessages(); startEstimate(); }
+        if (meta.key) { bindPlayerMessages(); enableAutoplay(false); startEstimate(); }
 
         var t = null;
         new MutationObserver(function () {
@@ -1003,6 +1155,18 @@
 
     // ---- Reklam temizliği ------------------------------------------------
     var AD_SEL = '.announcement-bar,#router-skin-desktop,#router-skin-mobile,#router-header-ads,#footerStickyAd,.footer-sticky-ad,.ad-container,.ad-item,.ad-image,.ad-banner-image,.ad-banner-img,.ad-grid,.ad-grid-mobile,.ad-desktop,.ad-mobile,.ad-banner-container,.embed-text-banner-top,.embed-text-banner-bottom,.embed-text-banner,.pageskin-desktop-wrapper,.pageskin-desktop-image,.pageskin-click-left,.pageskin-click-right,.pageskin-mobile-wrapper,#nogay-notf,.first-notification,.nogay-user-notification,.first-notification_casino-image,.first-notification_title';
+
+    // Oynatıcı, bahis katmanını kendi belgesine Play sonrasında ekliyor.
+    function watchBonusOverlay() {
+        function removeOverlay() {
+            var overlay = document.getElementById('nogay-notf');
+            if (overlay) overlay.remove();
+        }
+        new MutationObserver(removeOverlay).observe(document, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['id']
+        });
+        removeOverlay();
+    }
 
     function purgeAds() {
         var nodes = document.querySelectorAll(AD_SEL);
@@ -1066,9 +1230,23 @@
             '.dp-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
             '.dp-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}' +
             '.dp-btn{background:#141414;border:1px solid #3f3f3f;color:#e5e5e5;border-radius:6px;padding:8px 12px;font:12px Inter,Segoe UI,sans-serif;cursor:pointer}.dp-btn:hover{border-color:#e50914}.dp-btn.active{background:#e50914;border-color:#e50914;color:#fff}' +
-            '#dp-now{margin:14px 0}.dp-kicker{font-size:12px;font-weight:700;color:#e50914;margin:12px 0 6px}.dp-rel{color:#8b949e;font-weight:400;margin-left:6px}' +
-            '.dp-card{display:flex;gap:14px;align-items:center;background:#141414;border:1px solid #2a2a2a;border-radius:12px;padding:10px;text-decoration:none;color:#e5e5e5}.dp-card img{width:64px;height:92px;object-fit:cover;border-radius:8px;flex:none}' +
-            '.dp-title{font-size:16px;font-weight:700;color:#fff;margin-bottom:4px}.dp-sub{font-size:12px;color:#8b949e;line-height:1.5}' +
+            '.dp-kicker{font-size:12px;font-weight:700;color:#e50914;margin:12px 0 6px}.dp-sub{font-size:12px;color:#8b949e;line-height:1.5}' +
+            '#dp-now{margin:22px auto 30px;max-width:100%;min-width:0;color:#fafafa;text-align:left}' +
+            '#dp-now .dp-heading{display:flex;align-items:center;gap:6px;margin-bottom:12px}' +
+            '#dp-now h2{margin:0 auto 0 0;font-size:clamp(18px,3vw,24px);color:inherit}' +
+            '#dp-now button{width:36px;height:36px;background:#1f1f1f;color:white;font:26px/1 sans-serif;border:0;border-radius:50%;cursor:pointer;padding:0}' +
+            '#dp-now button[hidden]{display:none}#dp-now button:disabled{opacity:.35;cursor:default}' +
+            '#dp-now .dp-row{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:thin;padding:4px 3px 10px}' +
+            '#dp-now .dp-card{flex:0 0 min(78%,270px);min-width:0;scroll-snap-align:start;display:block;text-decoration:none;color:inherit}' +
+            '#dp-now .dp-cover{display:block;position:relative;overflow:hidden;aspect-ratio:16/9;border-radius:8px;background:linear-gradient(125deg,#38232a,#17181b)}' +
+            '#dp-now img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 32%}' +
+            '#dp-now .dp-play,#dp-now .dp-time{position:absolute;background:#000c;color:white}' +
+            '#dp-now .dp-play{top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;border-radius:50%;font:16px/40px sans-serif;text-align:center;text-indent:3px}' +
+            '#dp-now .dp-time{bottom:11px;right:9px;padding:2px 6px;border-radius:3px;font:12px/1.5 system-ui;font-variant-numeric:tabular-nums}' +
+            '#dp-now .dp-track{position:absolute;inset:auto 0 0;height:4px;background:#777}#dp-now .dp-track span{display:block;background:#ff2635;height:100%}' +
+            '#dp-now strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;line-height:1.4;margin-top:8px}' +
+            '#dp-now .dp-detail{color:#bcbcc2;font-size:13px;line-height:1.5}' +
+            '#dp-now a:hover .dp-play,#dp-now button:enabled:hover{background:#d50916}#dp-now :focus-visible{outline:2px solid white;outline-offset:1px}' +
             '#dp-panel{position:fixed;inset:0;z-index:2147483001;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px}' +
             '.dp-inner{background:#141414;border:1px solid #333;border-radius:12px;padding:20px;max-width:440px;width:100%;box-sizing:border-box;color:#e5e5e5;font:13px Inter,Segoe UI,sans-serif;max-height:85vh;overflow:auto}' +
             '.dp-head{display:flex;justify-content:space-between;align-items:center;font-size:17px;margin-bottom:10px}' +
