@@ -92,7 +92,8 @@ Kartı seçtiğinde doğrudan bölüm açılır. Yeni bölüm yoksa sıra gizlen
   Uygun kayıt yoksa bu sıra gizlenir.
 - Oynatıcının içindeki bonus penceresini kaldırmak için uzantıya oynatıcı alan adında da izin ver.
 
-- Oynatıcı duraklamayı bildirdiğinde konum hemen gönderilir. İzlerken yaklaşık 20 saniyede bir gönderilir.
+- Oynatıcı duraklamayı bildirdiğinde konum hemen gönderilir. İzlerken yaklaşık 60 saniyede bir gönderilir.
+  Sekme aniden kapanırsa diğer cihaz en fazla yaklaşık 1 dakika geriden başlayabilir.
 - Cihaz değiştirirken ilk cihazda videoyu durdur ve "Kaydedildi" yazısını bekle. İkinci cihazda
   bölüm zaten açıksa sekmeye geri dön veya rozete dokunup **Şimdi eşitle**'yi seç.
 - Diğer cihazda aynı bölümü başlatınca video kaldığın yere atlar.

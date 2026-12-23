@@ -206,6 +206,26 @@ test('starting playback joins the read in flight and does not wait for the write
     assert.equal(window.remote().pos, 3300);
 });
 
+test('progress uploads wait a minute while urgent ones go out at once', async () => {
+    const window = {}, timers = [], calls = [];
+    window.parent = window.top = window;
+    const values = { 'dp:token': '"t"', 'dp:gist': '"g"', 'dp:device': '"d"', 'dp:dirty': '"x"' };
+    vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) + `
+        window.pushLater = pushLater;
+    })();`, { window, location: { origin: site }, document: { getElementById: () => null },
+        setTimeout: (fn, ms) => ms === 2000 ? 0 : timers.push(ms), clearTimeout() {},
+        GM: { getValue: async k => values[k], setValue: async (k, v) => { values[k] = v; },
+            deleteValue: async k => { delete values[k]; }, listValues: async () => Object.keys(values),
+            xmlHttpRequest: d => { calls.push(d.method); d.onload({ status: 200, responseHeaders: '', responseText: '{}' }); } } });
+    window.pushLater(true);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, ['PATCH']);
+    window.pushLater(false);
+    window.pushLater(false);
+    assert.equal(timers.length, 1);
+    assert.ok(timers[0] > 58000 && timers[0] <= 60000, String(timers[0]));
+});
+
 test('an unreachable player warns without hiding sync state and shows its redirected host', async () => {
     const texts = {}, timers = [];
     const el = id => ({ set textContent(v) { texts[id] = v; }, get textContent() { return texts[id]; } });

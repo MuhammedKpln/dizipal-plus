@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Televisorium Sync · Dizipal
 // @namespace    televisorium.dizipal
-// @version      3.6.1
+// @version      3.6.2
 // @description  Shows new episodes of followed shows, resumes playback, removes ads and syncs progress and watchlists via a secret GitHub Gist on desktop and iOS.
 // @author       dizipal-sync
 // @include      /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?\/.*$/
@@ -28,7 +28,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '3.6.1';
+    var VERSION = '3.6.2';
     var dizipal = /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?$/;
     // Yeni bir oynatıcı sağlayıcısı için yukarıya @match satırı eklemek yeterli.
     // Yalnızca üst sayfanın doğrudan çocukları komut bekler. Depo ve GitHub orada başlamaz.
@@ -416,6 +416,8 @@
         syncAll();
         return pulling;
     }
+    // Her gönderim bu cihazın tüm geçmişini yükler. Duraklatma ve sekme gizleme beklemez.
+    var PUSH_EVERY = 60000;
     var pushTimer = null;
     function pushNow() {
         clearTimeout(pushTimer);
@@ -424,7 +426,7 @@
     }
     function pushLater(urgent) {
         if (urgent) { pushNow(); return; }
-        if (!pushTimer) pushTimer = setTimeout(pushNow, Math.max(0, lastPush + 20000 - Date.now()));
+        if (!pushTimer) pushTimer = setTimeout(pushNow, Math.max(0, lastPush + PUSH_EVERY - Date.now()));
     }
 
     // ---- Sayfa bilgisi --------------------------------------------------
