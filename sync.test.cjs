@@ -161,6 +161,51 @@ test('new remote progress seeks an open frame and failed seeks preserve the reco
     assert.deepEqual(sent.at(-1), { wt: 'resume', time: 450, destination: 'https://different.example' });
 });
 
+test('starting playback joins the read in flight and does not wait for the write', async () => {
+    const window = {}, calls = [], pending = [];
+    window.parent = window.top = window;
+    const values = { 'dp:token': '"t"', 'dp:gist': '"g"', 'dp:device': '"d"', 'dp:dirty': '"x"' };
+    vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) + `
+        Object.assign(window, {syncAll, pullSoon, remote: () => itemOf('tv:test')});
+    })();`, { window, location: { origin: site }, setTimeout() {}, clearTimeout() {},
+        document: { getElementById: () => null },
+        GM: { getValue: async k => values[k], setValue: async (k, v) => { values[k] = v; },
+            deleteValue: async k => { delete values[k]; }, listValues: async () => Object.keys(values),
+            xmlHttpRequest: d => { calls.push(d.method); pending.push((status, body) =>
+                d.onload({ status, responseHeaders: '', responseText: JSON.stringify(body) })); } } });
+    const settle = () => new Promise(setImmediate);
+    const gist = pos => ({ files: { 'dizipal-plus.phone.json': {
+        content: JSON.stringify({ items: { 'tv:test': { pos, ts: pos, dur: 6000 } } }) } } });
+    const sync = window.syncAll();
+    let ready = false;
+    const read = window.pullSoon().then(() => { ready = true; });
+    await settle();
+    assert.deepEqual(calls, ['GET']);
+    assert.equal(ready, false);
+    pending.shift()(200, gist(3200));
+    await read;
+    assert.equal(window.remote().pos, 3200);
+    await settle();
+    assert.deepEqual(calls, ['GET', 'PATCH']);
+    await window.pullSoon();
+    assert.deepEqual(calls, ['GET', 'PATCH']);
+    pending.shift()(200, {});
+    assert.equal(await sync, true);
+    // A failed read must release the waiter and must not block the next one.
+    const failed = window.syncAll();
+    const waiting = window.pullSoon();
+    await settle();
+    pending.shift()(500, {});
+    await waiting;
+    assert.equal(await failed, false);
+    const next = window.syncAll();
+    await settle();
+    assert.equal(calls.at(-1), 'GET');
+    pending.shift()(200, gist(3300));
+    assert.equal(await next, true);
+    assert.equal(window.remote().pos, 3300);
+});
+
 test('an unreachable player warns without hiding sync state and shows its redirected host', async () => {
     const texts = {}, timers = [];
     const el = id => ({ set textContent(v) { texts[id] = v; }, get textContent() { return texts[id]; } });
@@ -224,7 +269,7 @@ test('embedded autoplay clicks a delayed player button once and leaves paused me
                 disconnect() {}
             },
             getComputedStyle: () => ({visibility: 'visible'}),
-            setTimeout(fn, ms) { if (ms === 1200) retry = fn; return 1; },
+            setTimeout(fn, ms) { if (ms === 1200) retry = fn; else if (ms === 100) fn(); return 1; },
             clearTimeout() {}
         });
         window.start(true, () => notify++);

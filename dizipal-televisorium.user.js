@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Televisorium Sync · Dizipal
 // @namespace    televisorium.dizipal
-// @version      3.6.0
+// @version      3.6.1
 // @description  Shows new episodes of followed shows, resumes playback, removes ads and syncs progress and watchlists via a secret GitHub Gist on desktop and iOS.
 // @author       dizipal-sync
 // @include      /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?\/.*$/
@@ -28,12 +28,22 @@
 (function () {
     'use strict';
 
-    var VERSION = '3.6.0';
+    var VERSION = '3.6.1';
     var dizipal = /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?$/;
     // Yeni bir oynatıcı sağlayıcısı için yukarıya @match satırı eklemek yeterli.
     // Yalnızca üst sayfanın doğrudan çocukları komut bekler. Depo ve GitHub orada başlamaz.
     if (window.parent !== window && window.parent === window.top) bindEmbeddedVideo();
     if (!dizipal.test(location.origin)) return;
+
+    // DOM değişiklikleri art arda gelir. Hepsi için bekleme süresinde tek çalıştırma yeter.
+    function throttle(fn, ms) {
+        var waiting = false;
+        return function () {
+            if (waiting) return;
+            waiting = true;
+            setTimeout(function () { waiting = false; fn(); }, ms);
+        };
+    }
 
     function bindEmbeddedVideo() {
         var host = '', video, last = 0, autoplayEnabled = false;
@@ -119,7 +129,7 @@
     function drop(k) { return store.del('dp:' + k); }
 
     // 3.0 öncesi sürümler Nextcloud kullanıcı adını ve parolasını saklıyordu.
-    async function purgeOldSyncData() {
+    async function purgeOldSyncData(keys) {
         try {
             var old = [];
             for (var i = 0; i < localStorage.length; i++) {
@@ -129,7 +139,6 @@
             old.forEach(function (x) { localStorage.removeItem(x); });
         } catch (e) { /* noop */ }
         try {
-            var keys = (await store.keys()) || [];
             for (var j = 0; j < keys.length; j++) {
                 if (/^(settings|log|itemCache|resume|nowWatching|wl_.*)$/.test(keys[j])) await store.del(keys[j]);
             }
@@ -189,6 +198,16 @@
         if (ks.length <= max) return;
         ks.sort(function (x, y) { return map[y][field] - map[x][field]; });
         ks.slice(max).forEach(function (k) { delete map[k]; });
+    }
+    // own ve others yerinde değişmez, hep yenisiyle değiştirilir. Sonuç salt okunurdur.
+    var mergedDoc = null, mergedOwn = null, mergedOthers = null;
+    function mergedAll() {
+        if (mergedOwn !== own || mergedOthers !== others) {
+            mergedDoc = mergeDocs(others, own);
+            mergedOwn = own;
+            mergedOthers = others;
+        }
+        return mergedDoc;
     }
     function itemOf(key) { return pickItem(others.items[key], own.items[key]); }
     function listOf(key) { return pickList(others.list[key], own.list[key]); }
@@ -379,8 +398,24 @@
         netChain = p.catch(function () { /* noop */ });
         return p;
     }
-    function syncAll() { return net(async function () { await pull(); await push(); }, 'Eşitlendi'); }
-    function pullSoon() { return Date.now() - lastPull < 10000 ? netChain : syncAll(); }
+    var pulling = null;
+    function syncAll() {
+        var done, pulled = pulling = new Promise(function (r) { done = r; });
+        var finish = function () { if (pulling === pulled) pulling = null; done(); };
+        var p = net(async function () {
+            try { await pull(); } finally { finish(); }
+            await push();
+        }, 'Eşitlendi');
+        p.then(finish, finish);
+        return p;
+    }
+    // Yalnızca okumayı bekler. Yoldaki okuma varsa yenisini başlatmaz, yazmayı da beklemez.
+    function pullSoon() {
+        if (pulling) return pulling;
+        if (Date.now() - lastPull < 10000) return Promise.resolve();
+        syncAll();
+        return pulling;
+    }
     var pushTimer = null;
     function pushNow() {
         clearTimeout(pushTimer);
@@ -590,7 +625,7 @@
             document.removeEventListener('canplay', attempt, true);
             clearTimeout(timer);
         }
-        var observer = new MutationObserver(attempt);
+        var observer = new MutationObserver(throttle(attempt, 100));
         observer.observe(document, embedded ? {
             childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-label', 'src']
         } : { childList: true, subtree: true });
@@ -896,7 +931,7 @@
         if (b.classList.contains('active') !== on) b.classList.toggle('active', on);
     }
     function continueItems() {
-        var all = mergeDocs(others, own).items;
+        var all = mergedAll().items;
         // Yeniden izlenen bölümlerde eski "izlendi" işareti kalabilir.
         return Object.keys(all).map(function (k) { return all[k]; }).filter(function (e) {
             return /^\/(film|bolum)\//.test(e.url) && !e.est && e.pos >= 30 && e.pos < e.dur * 0.9;
@@ -1021,7 +1056,7 @@
         return feed;
     }
     function renderReleases() {
-        var html = releaseCards(mergeDocs(others, own), homeEpisodes(), releaseCache).map(function (ep) {
+        var html = releaseCards(mergedAll(), homeEpisodes(), releaseCache).map(function (ep) {
             var image = /^https?:\/\//.test(ep.poster) ? '<img src="' + esc(ep.poster) + '" alt="" loading="lazy">' : '';
             return '<a class="dp-card" href="' + esc(ep.url) + '"><span class="dp-cover">' + image +
                 '<span class="dp-play" aria-hidden="true">▶</span></span><strong>' + esc(ep.title) +
@@ -1033,7 +1068,7 @@
         if (checkingReleases || document.hidden) return;
         checkingReleases = true;
         try {
-            var keys = followedShows(mergeDocs(others, own).list);
+            var keys = followedShows(mergedAll().list);
             var active = new Set(keys);
             Object.keys(releaseCache).forEach(function (key) {
                 if (!active.has(key)) delete releaseCache[key];
@@ -1073,13 +1108,13 @@
         } finally {
             checkingReleases = false;
             // Eşitleme devam eden bir tarama sırasında yeni takipler getirmiş olabilir.
-            if (active && followedShows(mergeDocs(others, own).list).some(function (k) { return !active.has(k); })) checkReleases();
+            if (active && followedShows(mergedAll().list).some(function (k) { return !active.has(k); })) checkReleases();
         }
     }
     function renderList() {
         var box = document.getElementById('dp-list');
         if (!box) return;
-        var all = mergeDocs(others, own).list;
+        var all = mergedAll().list;
         var ks = Object.keys(all).filter(function (k) { return all[k].on; }).sort(function (a, b) { return all[b].ts - all[a].ts; });
         box.textContent = ks.length ? '' : 'Listen boş.';
         ks.forEach(function (k) {
@@ -1267,17 +1302,23 @@
         devTimer = setInterval(renderDev, 1000);
     }
 
+    var started = false;
     async function startSync() {
         meta = extractMeta();
         installPill();
-        await purgeOldSyncData();
+        var token = '';
         if (store) {
-            logs = (await load('log', [])).concat(logs).slice(-MAX_LOG);
-            own = cleanDoc(await load('own', null));
-            others = cleanDoc(await load('others', null));
-            if (meta.pageType === 'home') releaseCache = (await load('releases', {})) || {};
+            // iPhone'da her okuma uygulamaya gidip gelir. Hepsini aynı anda iste.
+            var saved = await Promise.all([store.keys(), load('log', []), load('own', null), load('others', null),
+                load('token', ''), meta.pageType === 'home' ? load('releases', {}) : null]);
+            var keys = saved[0] || [];
+            logs = saved[1].concat(logs).slice(-MAX_LOG);
+            own = cleanDoc(saved[2]);
+            others = cleanDoc(saved[3]);
+            token = saved[4];
+            releaseCache = saved[5] || {};
+            await purgeOldSyncData(keys);
             // Sayfa kapanırken yazılmış son konumları içeri al.
-            var keys = (await store.keys()) || [];
             for (var i = 0; i < keys.length; i++) {
                 if (keys[i].indexOf('dp:pend:') !== 0) continue;
                 await persist(cleanDoc(await load(keys[i].slice(3), null)));
@@ -1286,7 +1327,7 @@
         }
         log('bilgi', 'Sayfa açıldı: ' + meta.pageType + (meta.key ? ' · ' + meta.key : ''));
         if (!canSync) setPill('bad', 'Bu betik yöneticisi senkronu desteklemiyor.');
-        else setPill('warn', (await load('token', '')) ? 'Eşitleniyor…' : 'Senkron kapalı · dokun');
+        else setPill('warn', token ? 'Eşitleniyor…' : 'Senkron kapalı · dokun');
         installButtons();
         refreshUi();
         syncAll();
@@ -1294,11 +1335,7 @@
         if (meta.key) { bindPlayerMessages(); enableAutoplay(false); startEstimate(); }
         if (meta.pageType === 'home') setInterval(checkReleases, 5 * 60 * 1000);
 
-        var t = null;
-        new MutationObserver(function () {
-            if (t) return;
-            t = setTimeout(function () { t = null; findVideos(); installButtons(); }, 300);
-        }).observe(document.body, { childList: true, subtree: true });
+        started = true;
 
         document.addEventListener('visibilitychange', async function () {
             if (!document.hidden) {
@@ -1396,7 +1433,10 @@
         }, 1500);
     }
 
+    var cssReady = false;
     function injectCss() {
+        if (cssReady || !document.documentElement) return;
+        cssReady = true;
         var css =
             '.dp-pill{position:fixed;bottom:14px;right:14px;z-index:2147483000;display:flex;align-items:center;gap:8px;background:#141414;border:1px solid #333;border-radius:20px;padding:7px 13px;font:12px Inter,Segoe UI,sans-serif;color:#e5e5e5;cursor:pointer;max-width:260px}' +
             '.dp-dot{width:8px;height:8px;border-radius:50%;background:#d29922;flex:none}.dp-ok .dp-dot{background:#3fb950}.dp-bad .dp-dot{background:#e50914}' +
@@ -1434,7 +1474,7 @@
         else {
             var st = document.createElement('style');
             st.textContent = css;
-            document.head.appendChild(st);
+            (document.head || document.documentElement).appendChild(st);
         }
     }
 
@@ -1457,7 +1497,7 @@
         try { inFrame = (window.top !== window.self); } catch (e) { inFrame = true; }
         if (inFrame) {
             var frameIv = setInterval(function () { purgeAds(); prerollGuard(); }, 1500);
-            var frameObs = new MutationObserver(function () { purgeAds(); });
+            var frameObs = new MutationObserver(throttle(purgeAds, 300));
             try { frameObs.observe(document.documentElement, { childList: true, subtree: true }); } catch (e) { /* noop */ }
             window.addEventListener('pagehide', function () { clearInterval(frameIv); try { frameObs.disconnect(); } catch (e) { /* noop */ } });
             return;
@@ -1471,15 +1511,17 @@
 
         var root = document.body || document.documentElement;
         if (root) {
-            var obsT = null;
-            var obs = new MutationObserver(function () {
-                if (obsT) { clearTimeout(obsT); }
-                obsT = setTimeout(function () { obsT = null; purgeAds(); installPill(); }, 300);
-            });
+            var obs = new MutationObserver(throttle(function () {
+                purgeAds();
+                installPill();
+                if (started) { findVideos(); installButtons(); }
+            }, 300));
             obs.observe(root, { childList: true, subtree: true });
         }
     }
 
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-    else boot();
+    if (document.readyState === 'loading') {
+        injectCss(); // Reklamlar sayfa yüklenirken de görünmesin.
+        document.addEventListener('DOMContentLoaded', boot);
+    } else boot();
 })();
