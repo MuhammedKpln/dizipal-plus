@@ -5,7 +5,7 @@
 // @description  Shows new episodes of followed shows, resumes playback, removes ads and syncs progress and watchlists via a secret GitHub Gist on desktop and iOS.
 // @author       dizipal-sync
 // @include      /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?\/.*$/
-// @match        https://formationfeed.net/*
+// @match        *://*.formationfeed.net/*
 // @inject-into  content
 // @updateURL    https://raw.githubusercontent.com/MuhammedKpln/dizipal-plus/refs/heads/main/dizipal-televisorium.user.js
 // @downloadURL  https://raw.githubusercontent.com/MuhammedKpln/dizipal-plus/refs/heads/main/dizipal-televisorium.user.js
@@ -643,6 +643,13 @@
         for (var i = 0; i < fs.length; i++) if (win && fs[i].contentWindow === win) return fs[i];
         return null;
     }
+    // f.src yönlendirmeden önceki adrestir. Gerçek adres yalnızca çerçeve mesaj gönderirse bilinir.
+    function frameHost(f) {
+        var host = 'boş';
+        try { if (f.src) host = new URL(f.src, location.href).hostname || 'boş'; } catch (e) { /* noop */ }
+        var seen = f.__dpSeen && f.__dpSeen.src === f.src ? new URL(f.__dpSeen.origin).hostname : '';
+        return seen && seen !== host ? host + ' → ' + seen : host;
+    }
     // Betik oynatıcıda yalnızca bilinen alan adlarında çalışır.
     function playerLink() {
         var fs = document.querySelectorAll('iframe');
@@ -663,6 +670,16 @@
             var autoplay = !!f.closest('#mainPlayer,#playerContent,#videoContainer,.video-player-container') ||
                 (f.clientWidth >= 240 && f.clientHeight >= 130 && document.querySelectorAll('iframe').length === 1);
             f.__dpBound = false;
+            clearTimeout(f.__dpWait);
+            if (autoplay) {
+                setPlayerWarning('');
+                // Kapak açılana kadar iframe boş olabilir. Adres gelince yükleme olayı yeniden dener.
+                if (/^https?:/.test(f.src)) f.__dpWait = setTimeout(function () {
+                    if (!f.isConnected || f.__dpBound || activeVideo) return;
+                    log('hata', 'Betik oynatıcıya bağlanamadı · ' + frameHost(f));
+                    if (!realPlayer) setPlayerWarning('Oynatıcıya bağlanılamadı');
+                }, 15000);
+            }
             f.contentWindow.postMessage({ dp: 'hello', autoplay: autoplay }, '*');
         }
         resumeFrame = function (it) {
@@ -702,8 +719,9 @@
         window.addEventListener('message', async function (ev) {
             var from = frameOf(ev.source);
             if (!from || activeVideo || !/^https?:\/\//.test(ev.origin) || !isPlayer(from)) return;
+            from.__dpSeen = { src: from.src, origin: ev.origin };
             if (ev.data && ev.data.dp === 'ready') { hello(from); return; }
-            if (ev.data && ev.data.dp === 'bound') { from.__dpBound = true; return; }
+            if (ev.data && ev.data.dp === 'bound') { from.__dpBound = true; setPlayerWarning(''); return; }
             if (ev.data && ev.data.dp === 'play-click') {
                 log('bilgi', 'Gömülü oynatıcının Play düğmesine basıldı');
                 return;
@@ -728,6 +746,7 @@
                 (direct === from ? ' · doğrudan' : '');
             if (!realPlayer) log('bilgi', 'Gömülü oynatıcının konumu okunuyor');
             realPlayer = true;
+            setPlayerWarning('');
             if (busy) return;
             var resumed = !m.stopped && (paused || Date.now() - previousAt > 25000);
             var unchanged = m.stopped && paused && m.t === previousTime;
@@ -802,14 +821,24 @@
     function setText(el, t) { if (el && el.textContent !== t) el.textContent = t; }
 
     var pillState = ['warn', 'Dizipal Plus başlatılıyor…'];
+    var playerWarning = '';
     function setPill(cls, msg) {
         pillState = [cls, msg];
         var p = document.getElementById('dp-pill');
+        // Oynatıcı uyarısı eşitleme mesajlarıyla silinmez. Hatalar önceliklidir.
+        var warn = playerWarning && cls !== 'bad';
         if (p) {
-            if (p.className !== 'dp-pill dp-' + cls) p.className = 'dp-pill dp-' + cls;
-            setText(p.lastChild, msg);
+            var name = 'dp-pill dp-' + (warn ? 'warn' : cls);
+            if (p.className !== name) p.className = name;
+            setText(p.lastChild, warn ? playerWarning : msg);
         }
-        setText(document.getElementById('dp-status'), msg);
+        setText(document.getElementById('dp-status'), msg + (playerWarning ?
+            ' · ' + playerWarning + '. Geliştirici panelindeki Oynatıcı bağlantısı satırına bak.' : ''));
+    }
+    function setPlayerWarning(msg) {
+        if (playerWarning === msg) return;
+        playerWarning = msg;
+        setPill(pillState[0], pillState[1]);
     }
     function button(id, txt, fn) {
         var b = document.createElement('button');
@@ -1147,9 +1176,7 @@
         var token = !!(await get('token', '')), gist = await get('gist', ''), device = await get('device', '');
         var dirty = !!(await get('dirty', '')), wait = (await get('retryAt', 0)) - Date.now();
         var vids = document.querySelectorAll('video'), v = activeVideo;
-        var frames = [].map.call(document.querySelectorAll('iframe'), function (f) {
-            try { return new URL(f.src, location.href).hostname || 'boş'; } catch (e) { return 'boş'; }
-        });
+        var frames = [].map.call(document.querySelectorAll('iframe'), frameHost);
         var key = meta ? meta.key : '';
         return [
             ['Sürüm', VERSION],

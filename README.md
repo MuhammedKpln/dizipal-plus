@@ -27,7 +27,7 @@ Rozet hiç görünmüyorsa yönlendirme sonrası açılan alan adı için uzant�
 Güncellerken aynı klasördeki eski dosyanın üzerine yaz.
 
 **İzinler (3.6.0)** — Betik yalnızca dizipal alan adlarında ve gömülü oynatıcının bulunduğu
-`formationfeed.net` adresinde çalışır. Uzantıya bu ikisi için erişim ver ve bölüm sayfasını yenile.
+`formationfeed.net` ile alt alan adlarında çalışır. Uzantıya bu ikisi için erişim ver ve bölüm sayfasını yenile.
 Tüm sitelere erişim gerekmez; önceki sürüm için verdiysen kaldırabilirsin.
 
 Betik oynatıcı sayfasında GitHub'a bağlanmaz ve kayıtlarını okumaz. Video olaylarını yalnızca doğrudan
@@ -35,8 +35,12 @@ Betik oynatıcı sayfasında GitHub'a bağlanmaz ve kayıtlarını okumaz. Video
 
 ### Oynatıcının alan adı değişirse
 
+Betik oynatıcıya 15 saniye içinde ulaşamaz ve konum da okuyamazsa rozette **Oynatıcıya bağlanılamadı** yazar.
 Bölüm sayfasında Geliştirici panelini aç. **Oynatıcı bağlantısı** satırı "yok" diyorsa **iframe** satırındaki
-alan adını betiğe ekle:
+alan adını betiğe ekle. Satırda `ilk-adres → son-adres` yazıyorsa oktan sonrakini kullan.
+
+Oynatıcı başka adrese yönlenip hiç mesaj göndermiyorsa satırda yalnızca ilk adres görünür. Eklediğin adres
+işe yaramazsa bilgisayarda tarayıcının geliştirici araçlarından iframe'in açıldığı son adresi bul.
 
 - **Tampermonkey / Violentmonkey:** Betiğin ayarlarında kullanıcı eşleşmelerine (User matches / @match)
   `https://yeni-alan-adi/*` ekle.

@@ -99,7 +99,7 @@ test('unrelated top pages do not initialize storage, DOM or network', () => {
 test('script runs only on Dizipal and known player domains', () => {
     const rules = [...src.matchAll(/^\/\/ @(?:match|include)\s+(\S+)/gm)].map(m => m[1]);
     assert.equal(rules.length, 2);
-    assert.equal(rules[1], 'https://formationfeed.net/*');
+    assert.equal(rules[1], '*://*.formationfeed.net/*');
     const re = new RegExp(rules[0].slice(1, -1));
     for (const url of [site + '/', 'https://www.dizipal1.com/bolum/x', 'http://dizipal.com:80/']) assert.match(url, re);
     for (const url of ['https://example.com/', site + '.example/', 'https://example.com/?u=' + site + '/']) assert.doesNotMatch(url, re);
@@ -116,7 +116,7 @@ test('new remote progress seeks an open frame and failed seeks preserve the reco
         document: { querySelectorAll: () => [frame], getElementById: () => null,
             addEventListener: (_, fn) => { onLoad = fn; } },
         window: { addEventListener: (_, fn) => { receive = fn; } },
-        setTimeout() {}, capture: o => saved.push(o.pos)
+        setTimeout() {}, clearTimeout() {}, capture: o => saved.push(o.pos)
     };
     // Keep real merge, pull and message handling. Stub network, DOM startup and disk writes.
     vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) + `
@@ -159,6 +159,45 @@ test('new remote progress seeks an open frame and failed seeks preserve the reco
     await receive({ source: frame.contentWindow, origin: 'https://different.example',
         data: { wt: 'progress', time: 50, duration: 6000 } });
     assert.deepEqual(sent.at(-1), { wt: 'resume', time: 450, destination: 'https://different.example' });
+});
+
+test('an unreachable player warns without hiding sync state and shows its redirected host', async () => {
+    const texts = {}, timers = [];
+    const el = id => ({ set textContent(v) { texts[id] = v; }, get textContent() { return texts[id]; } });
+    const pill = { className: '', lastChild: el('pill') }, status = el('status');
+    const frame = { tagName: 'IFRAME', src: 'https://redirect.example/embed', isConnected: true, closest: () => true,
+        contentWindow: { postMessage() {} } };
+    let receive, onLoad;
+    const window = { addEventListener: (_, fn) => { receive = fn; } };
+    vm.runInNewContext(src.slice(0, src.lastIndexOf('    if (document.readyState')) + `
+        meta = {key: 'tv:test'};
+        Object.assign(window, {setPill, frameHost, playerLink});
+        bindPlayerMessages();
+    })();`, { window, URL, location: { origin: site, href: site + '/' },
+        document: { querySelectorAll: () => [frame], addEventListener: (_, fn) => { onLoad = fn; },
+            getElementById: id => id === 'dp-pill' ? pill : id === 'dp-status' ? status : null },
+        setTimeout: (fn, ms) => ms === 15000 ? timers.push(fn) : 0, clearTimeout() {} });
+    const send = data => receive({ source: frame.contentWindow, origin, data });
+    window.setPill('ok', 'Kaydedildi');
+    timers.pop()();
+    window.setPill('ok', 'Eşitlendi');
+    assert.equal(texts.pill, 'Oynatıcıya bağlanılamadı');
+    assert.match(texts.status, /^Eşitlendi · Oynatıcıya bağlanılamadı/);
+    window.setPill('bad', 'Ağ hatası');
+    assert.equal(texts.pill, 'Ağ hatası');
+    window.setPill('ok', 'Eşitlendi');
+    assert.equal(window.frameHost(frame), 'redirect.example');
+    await send({ unrelated: true });
+    assert.equal(window.frameHost(frame), 'redirect.example → cdn.new-player.example');
+    assert.equal(texts.pill, 'Oynatıcıya bağlanılamadı');
+    await send({ dp: 'bound' });
+    assert.equal(texts.pill, 'Eşitlendi');
+    assert.equal(window.playerLink(), 'var');
+    // A frame without an address is waiting for the cover click, not failing.
+    frame.src = '';
+    onLoad({ target: frame });
+    assert.equal(timers.length, 0);
+    assert.equal(window.frameHost(frame), 'boş');
 });
 
 test('embedded autoplay clicks a delayed player button once and leaves paused media alone', () => {
