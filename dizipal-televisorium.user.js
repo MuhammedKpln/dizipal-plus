@@ -5,6 +5,7 @@
 // @description  Shows new episodes of followed shows, resumes playback, removes ads and syncs progress and watchlists via a secret GitHub Gist on desktop and iOS.
 // @author       dizipal-sync
 // @include      /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?\/.*$/
+// @match        https://formationfeed.net/*
 // @inject-into  content
 // @updateURL    https://raw.githubusercontent.com/MuhammedKpln/dizipal-plus/refs/heads/main/dizipal-televisorium.user.js
 // @downloadURL  https://raw.githubusercontent.com/MuhammedKpln/dizipal-plus/refs/heads/main/dizipal-televisorium.user.js
@@ -29,7 +30,59 @@
 
     var VERSION = '3.6.0';
     var dizipal = /^https?:\/\/([a-z0-9-]+\.)*dizipal[a-z0-9-]*\.com(:[0-9]+)?$/;
+    // Yeni bir oynatıcı sağlayıcısı için yukarıya @match satırı eklemek yeterli.
+    // Yalnızca üst sayfanın doğrudan çocukları komut bekler. Depo ve GitHub orada başlamaz.
+    if (window.parent !== window && window.parent === window.top) bindEmbeddedVideo();
     if (!dizipal.test(location.origin)) return;
+
+    function bindEmbeddedVideo() {
+        var host = '', video, last = 0, autoplayEnabled = false;
+        function send() {
+            if (!host || !video || video.seeking || !(video.duration >= 120) || !isFinite(video.duration)) return;
+            last = Date.now();
+            window.parent.postMessage({ dp: 'position', time: video.currentTime,
+                duration: video.duration, paused: video.paused }, host);
+        }
+        window.addEventListener('message', function (ev) {
+            if (ev.source !== window.parent || !dizipal.test(ev.origin)) return;
+            var d = ev.data;
+            if (!d) return;
+            if (d.dp === 'hello' && !host) {
+                host = ev.origin;
+                watchBonusOverlay();
+                ['playing', 'pause', 'seeked', 'timeupdate'].forEach(function (name) {
+                    document.addEventListener(name, report, true);
+                });
+                // Üst sayfa eşitlemeyi başlatana kadar video oynamaya başlamış olabilir.
+                var playing = Array.prototype.find.call(document.querySelectorAll('video'), function (v) {
+                    return !v.paused && v.duration >= 120 && isFinite(v.duration);
+                });
+                if (playing) report({ target: playing, type: 'playing' });
+            }
+            // Geliştirici paneli bu yanıttan betiğin oynatıcıda çalıştığını anlar.
+            if (d.dp === 'hello' && host === ev.origin) window.parent.postMessage({ dp: 'bound' }, host);
+            if (d.dp === 'hello' && d.autoplay && !autoplayEnabled && host === ev.origin) {
+                autoplayEnabled = true;
+                enableAutoplay(true, function () {
+                    window.parent.postMessage({ dp: 'play-click' }, host);
+                });
+            }
+            if (d.dp === 'seek' && host === ev.origin && video && Number.isFinite(d.time) &&
+                d.time >= 0 && d.time < video.duration) video.currentTime = d.time;
+        });
+        function report(ev) {
+            var v = ev.target;
+            if (v.tagName !== 'VIDEO' || !(v.duration >= 120)) return;
+            if (v.paused && video !== v && !v.currentTime) return;
+            video = v;
+            if (ev.type !== 'timeupdate' || Date.now() - last >= 10000) send();
+        }
+        // Bazı yöneticiler betiği iframe yükleme olayından sonra başlatır.
+        if (document.referrer) {
+            var ref = new URL(document.referrer).origin;
+            if (dizipal.test(ref)) window.parent.postMessage({ dp: 'ready' }, ref);
+        }
+    }
 
     // ---- Depolama -------------------------------------------------------
     // Userscripts (iOS) yalnızca asenkron GM.* sunar. localStorage bilerek
@@ -467,11 +520,27 @@
         }
     }
 
-    function enableAutoplay() {
-        var opened = false, stopped = false;
+    function embeddedPlayButton() {
+        // Merkezdeki ilk oynatma düğmesi. Kontrol çubuğunun oynat/duraklat düğmesine dokunma.
+        var buttons = document.querySelectorAll(
+            '.jw-state-idle .jw-icon-display, #vplayer .jw-display-icon-display .jw-icon-display,' +
+            '#vplayer :is(button,[role="button"]):is([aria-label="Spela"],[aria-label="Play"],[aria-label="Oynat"]),' +
+            '.video-js:not(.vjs-has-started) .vjs-big-play-button, .plyr:not(.plyr--playing) .plyr__control--overlaid[data-plyr="play"]'
+        );
+        for (var i = 0; i < buttons.length; i++) {
+            var b = buttons[i];
+            if (!b.getClientRects().length || b.disabled || getComputedStyle(b).visibility !== 'visible') continue;
+            if (b.closest('a, #nogay-notf, .ad-container, .preroll-ad, .jw-flag-ads, .jw-controlbar, .jw-state-playing, .jw-state-paused, .jw-state-complete, [aria-disabled="true"]')) continue;
+            return b;
+        }
+        return null;
+    }
+
+    function enableAutoplay(embedded, onClick) {
+        var opened = false, clicked = false, fallbackTimer, stopped = false;
         function attempt() {
-            if (stopped || document.hidden) return;
-            if (!opened) {
+            if (stopped || document.hidden || fallbackTimer) return;
+            if (!embedded && !opened) {
                 var cover = document.querySelector('.player-cover-overlay');
                 if (cover && cover.getClientRects().length && !cover.closest('a[href]')) {
                     opened = true;
@@ -479,14 +548,28 @@
                 }
             }
             var videos = document.querySelectorAll('video:not(#prerollVideo)');
+            if (embedded && !clicked) {
+                var button = embeddedPlayButton();
+                if (button) {
+                    var player = button.closest('#vplayer, .jwplayer, .video-js, .plyr');
+                    var media = player && player.querySelector('video');
+                    if (media && (!media.paused || media.ended || media.played.length)) { stop(); return; }
+                    clicked = true;
+                    // Oynatıcıya kaynağı hazırlaması için zaman ver. Başlamazsa HTML5 yolunu dene.
+                    fallbackTimer = setTimeout(function () { fallbackTimer = null; attempt(); }, 1200);
+                    button.click();
+                    onClick();
+                    return;
+                }
+            }
             for (var i = 0; i < videos.length; i++) {
                 var v = videos[i];
                 if (v.closest('.preroll-ad, #nogay-notf, .ad-container')) continue;
-                if (!v.getClientRects().length) continue;
-                if (videos.length > 1 && !v.closest('#mainPlayer,#playerContent,#videoContainer,.video-player-container')) continue;
+                if (!v.getClientRects().length && !(embedded && v.closest('#vplayer, .jwplayer'))) continue;
+                if (!embedded && videos.length > 1 && !v.closest('#mainPlayer,#playerContent,#videoContainer,.video-player-container')) continue;
                 if (!(v.duration >= 120 && isFinite(v.duration)) && !(v.preload === 'none' && !v.readyState && (v.src || v.querySelector('source')))) continue;
                 if (!v.paused || v.ended || v.played.length) { stop(); return; }
-                stop();
+                if (!embedded || clicked) stop();
                 if (!v.__dpTriedPlay) {
                     v.__dpTriedPlay = true;
                     playOnce(v);
@@ -500,6 +583,7 @@
         function stop() {
             stopped = true;
             observer.disconnect();
+            clearTimeout(fallbackTimer);
             document.removeEventListener('playing', playing, true);
             document.removeEventListener('visibilitychange', attempt);
             document.removeEventListener('loadedmetadata', attempt, true);
@@ -507,7 +591,9 @@
             clearTimeout(timer);
         }
         var observer = new MutationObserver(attempt);
-        observer.observe(document, { childList: true, subtree: true });
+        observer.observe(document, embedded ? {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-label', 'src']
+        } : { childList: true, subtree: true });
         var timer = setTimeout(stop, 60000);
         document.addEventListener('visibilitychange', attempt);
         document.addEventListener('playing', playing, true);
@@ -534,7 +620,7 @@
     function startEstimate() {
         setInterval(function () {
             if (activeVideo || realPlayer || document.hidden || !playerStarted()) return;
-            if (!estSecs) log('bilgi', 'Oynatıcı okunamıyor, süre tahmin ediliyor · oynatıcı betiği: ' + playerScript());
+            if (!estSecs) log('bilgi', 'Oynatıcı okunamıyor, süre tahmin ediliyor · bağlantı: ' + playerLink());
             estSecs += 15;
             record({ pos: estSecs, dur: 0, est: true }, false);
         }, 15000);
@@ -557,11 +643,11 @@
         for (var i = 0; i < fs.length; i++) if (win && fs[i].contentWindow === win) return fs[i];
         return null;
     }
-    // Oynatıcı betiği ayrı kurulur ve yalnızca bilinen alan adlarında çalışır.
-    function playerScript() {
+    // Betik oynatıcıda yalnızca bilinen alan adlarında çalışır.
+    function playerLink() {
         var fs = document.querySelectorAll('iframe');
-        for (var i = 0; i < fs.length; i++) if (fs[i].__dpPlayer) return 'bağlı · ' + fs[i].__dpPlayer;
-        return fs.length ? 'bağlı değil · kurulu olmayabilir ya da iframe alan adı listesinde yok' : 'iframe yok';
+        for (var i = 0; i < fs.length; i++) if (fs[i].__dpBound) return 'var';
+        return fs.length ? 'yok · iframe alan adı betikte tanımlı değil ya da uzantının izni yok' : 'iframe yok';
     }
     function bindPlayerMessages() {
         var frame = null, ready = false, busy = false, target = 0, tries = 0, last = 0, done = false;
@@ -576,7 +662,7 @@
             if (!f.contentWindow || !isPlayer(f)) return;
             var autoplay = !!f.closest('#mainPlayer,#playerContent,#videoContainer,.video-player-container') ||
                 (f.clientWidth >= 240 && f.clientHeight >= 130 && document.querySelectorAll('iframe').length === 1);
-            f.__dpPlayer = '';
+            f.__dpBound = false;
             f.contentWindow.postMessage({ dp: 'hello', autoplay: autoplay }, '*');
         }
         resumeFrame = function (it) {
@@ -617,7 +703,7 @@
             var from = frameOf(ev.source);
             if (!from || activeVideo || !/^https?:\/\//.test(ev.origin) || !isPlayer(from)) return;
             if (ev.data && ev.data.dp === 'ready') { hello(from); return; }
-            if (ev.data && ev.data.dp === 'bound') { from.__dpPlayer = String(ev.data.version); return; }
+            if (ev.data && ev.data.dp === 'bound') { from.__dpBound = true; return; }
             if (ev.data && ev.data.dp === 'play-click') {
                 log('bilgi', 'Gömülü oynatıcının Play düğmesine basıldı');
                 return;
@@ -1073,7 +1159,7 @@
             ['Kayıt anahtarı', key || 'yok (bu sayfada konum tutulmaz)'],
             ['Video', vids.length + ' adet · etkin: ' + (v ? clock(v.currentTime || 0) + ' / ' + (isFinite(v.duration) ? clock(v.duration) : '?') + (v.paused ? ' · durdu' : ' · oynuyor') + ' · kayda hazır: ' + yes(v.__dpReady()) : 'yok')],
             ['iframe', frames.length ? frames.join(', ') : 'yok'],
-            ['Oynatıcı betiği', playerScript()],
+            ['Oynatıcı bağlantısı', playerLink()],
             ['Oynatıcı başladı', yes(playerStarted())],
             ['Oynatıcı mesajı', playerMsgs + ' adet · ' + (frameInfo || 'konum gelmedi')],
             ['Gömülü videoyu sarma', seekInfo],
@@ -1178,7 +1264,7 @@
         refreshUi();
         syncAll();
         findVideos();
-        if (meta.key) { bindPlayerMessages(); enableAutoplay(); startEstimate(); }
+        if (meta.key) { bindPlayerMessages(); enableAutoplay(false); startEstimate(); }
         if (meta.pageType === 'home') setInterval(checkReleases, 5 * 60 * 1000);
 
         var t = null;
@@ -1215,6 +1301,18 @@
 
     // ---- Reklam temizliği ------------------------------------------------
     var AD_SEL = '.announcement-bar,#router-skin-desktop,#router-skin-mobile,#router-header-ads,#footerStickyAd,.footer-sticky-ad,.ad-container,.ad-item,.ad-image,.ad-banner-image,.ad-banner-img,.ad-grid,.ad-grid-mobile,.ad-desktop,.ad-mobile,.ad-banner-container,.embed-text-banner-top,.embed-text-banner-bottom,.embed-text-banner,.pageskin-desktop-wrapper,.pageskin-desktop-image,.pageskin-click-left,.pageskin-click-right,.pageskin-mobile-wrapper,#nogay-notf,.first-notification,.nogay-user-notification,.first-notification_casino-image,.first-notification_title';
+
+    // Oynatıcı, bahis katmanını kendi belgesine Play sonrasında ekliyor.
+    function watchBonusOverlay() {
+        function removeOverlay() {
+            var overlay = document.getElementById('nogay-notf');
+            if (overlay) overlay.remove();
+        }
+        new MutationObserver(removeOverlay).observe(document, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['id']
+        });
+        removeOverlay();
+    }
 
     function purgeAds() {
         var nodes = document.querySelectorAll(AD_SEL);
